@@ -1,0 +1,787 @@
+# ============================================================================
+#  Voice Incubator for RealDeco's Guition knob (sendspin-guition,
+#  Guition_Knob_1.85_v2-VA-modular.yaml), as a package applied AFTER the base.
+#
+#  What it does: replaces the base's ESPHome voice_assistant + micro_wake_word
+#  with OHF-Voice/firmware-voice-incubator's voice_incubator component (the
+#  app does wake word models, STT, commands, replies and timers, like every
+#  other satellite in the house), and drives RealDeco's existing voice UI
+#  (va_page avatars, LED ring, timer arc/hourglass, text sensors) from the
+#  app's events instead of voice_assistant's triggers.
+#
+#  Kept from the base, unchanged: screens, Sendspin/Music Assistant, media
+#  player, mixer, mute switch, LED ring logic (led_ring_apply_state),
+#  set_va_phase / set_ui_phase, refresh_timer_display (fed by
+#  vi_timers.h), touch gestures (tap while a voice phase is up -> stop),
+#  pull-up "talk" buttons (-> start_manual_va).
+#
+#  Replaced by id (each was a compile-breaker: it called voice_assistant /
+#  micro_wake_word or read id(va)): scripts start_wake_word, stop_wake_word,
+#  start_manual_va, stop_active_va, finish_va_reply, activate_stop_word_once,
+#  cancel_active_timer, play_sound (adds the own-sound flag + night quiet);
+#  switch timer_ringing. Removed: micro_wake_word, voice_assistant, select
+#  wake_word_engine_location (no meaning here).
+#
+#  Behaviour vs the base:
+#  - Wake word stays on during music (the base stopped it). There is no AEC
+#    on this board, so expect it to miss you over loud music; music is ducked
+#    20 dB once a call starts, as on the Voice PEs.
+#  - Replies are the app's TTS played on this device's media player
+#    (announcement pipeline); the app waits for the announcing/announced
+#    events sent below before it hangs up or listens for a follow-up.
+#  - Timers are the app's (voice_timer_list in HA); ringing audio comes from
+#    the app; tap the screen or say "stop" to stop it.
+#  - The stop word is armed while a reply plays or a timer rings, as on the
+#    Voice PEs. Without AEC a reply that itself says "stop" could cut itself
+#    off: first thing to watch in testing.
+#
+#  Tracks main (owner rule, no pins): firmware-voice-incubator and the base.
+#  Every replaced item is a copy of the base's at 9549f9b (2026-11-11);
+#  re-check them against upstream before each install (README drift check).
+# ============================================================================
+
+substitutions:
+  vi_model: guition-jc3636k718c
+  # Mic gains (fixed at build time). The base's voice_assistant sent the mic to
+  # HA at volume_multiplier 2.0 and ran micro_wake_word at 1x; same here.
+  vi_stt_gain: "2"
+  vi_wake_gain: "1"
+  # Area id whose voice_timer_list the cancel-timer button acts on.
+  vi_timer_area: ""
+
+esphome:
+  includes:
+    # Quoted entry: copies the header into the build's src/ (and adds a late
+    # #include). ESPHome 2026.11 places quoted includes AFTER the id
+    # declarations, too late for the `va` global's type, so the <...> entry
+    # (prepended to main.cpp, found via src/ on the include path) declares
+    # vi_shim::TimerSource first. #pragma once makes the second one a no-op.
+    - <vi_timers.h>
+    # Path is relative to this file (works when pulled as a remote package).
+    - vi_timers.h
+
+external_components:
+  - source: github://OHF-Voice/firmware-voice-incubator@main
+    components: [voice_incubator]
+
+micro_wake_word: !remove
+voice_assistant: !remove
+
+# The base compiles logging at WARN, which drops this overlay's INFO lines
+# (call start/end reasons, ignored taps). INFO keeps them visible.
+logger:
+  level: INFO
+
+# The app finds the device by this and opens the control connection
+# (PROTOCOL.md "Connection"); TXT mac is how it keys the satellite.
+mdns:
+  services:
+    - service: "_voice-incubator"
+      protocol: _tcp
+      port: 6055
+      txt:
+        mac: !lambda 'return get_mac_address();'
+        protocol: "2"
+
+globals:
+  # The timer on the timer screen: its id, "#<slot>" before names have
+  # arrived, or empty for the soonest.
+  - id: vi_timer_sel
+    type: std::string
+    restore_value: no
+  # The other timers are shown above the timer pill.
+  - id: vi_timer_list_open
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # Read by the base's refresh_timer_display as id(va).get_timers().
+  - id: va
+    type: vi_shim::TimerSource
+    restore_value: no
+  - id: vi_call_active
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: vi_responding
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # The app says a timer is ringing (timer_ringing .. timer_stopped).
+  - id: vi_timer_ringing
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # An announcement the app asked for is playing on our media player.
+  - id: vi_announcing
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # The app says it is announcing (event "announcement").
+  - id: vi_app_announcing
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # One of this device's own sounds is playing (not reported to the app).
+  - id: vi_playing_sound
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: vi_night
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # millis() when the current call / ringing began. A touch that started
+  # before it (the tap on the talk button itself) must not stop it.
+  - id: vi_voice_since_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+
+speaker:
+  # A third mixer input for the app's own audio (timer ringing, Piper-style
+  # replies). The mixer turns mono into the stereo the DAC expects.
+  - id: !extend mixing_speaker
+    source_speakers:
+      - id: call_mixing_input
+  # As the Voice PE base: 48 kHz passed through; 16 kHz from older apps
+  # resampled with more taps/filters than the default.
+  - platform: resampler
+    id: call_speaker
+    output_speaker: call_mixing_input
+    sample_rate: 48000
+    bits_per_sample: 16
+    taps: 64
+    filters: 48
+
+select:
+  - id: !remove wake_word_engine_location
+
+media_player:
+  # The base's group remote is no longer replaced here: its on_idle standby
+  # (which needed the voice_assistant check changed) is gone; the room player
+  # in HA drives the screens now (base room_state).
+
+  # Added to the base's handlers (lists concatenate; the base's run first).
+  - id: !extend external_media_player
+    on_volume:
+      - script.execute: vi_sync_call_volume
+    on_mute:
+      - script.execute: vi_sync_call_volume
+    on_unmute:
+      - script.execute: vi_sync_call_volume
+    on_announcement:
+      - if:
+          condition:
+            lambda: return !id(vi_playing_sound);
+          then:
+            - lambda: id(vi_announcing) = true;
+            - voice_incubator.send_event: announcing
+      - script.execute: vi_duck_music
+    on_state:
+      - if:
+          condition:
+            and:
+              - lambda: return id(vi_announcing);
+              - not:
+                  media_player.is_announcing: external_media_player
+          then:
+            - lambda: id(vi_announcing) = false;
+            - voice_incubator.send_event: announced
+      - if:
+          condition:
+            and:
+              - lambda: return id(vi_playing_sound);
+              - not:
+                  media_player.is_announcing: external_media_player
+          then:
+            - lambda: id(vi_playing_sound) = false;
+      # The base's own on_state lifts the duck whenever nothing is announcing;
+      # this runs after it and puts it back while a call or timer is on.
+      - script.execute: vi_duck_music
+
+switch:
+  # The base's timer_ringing switch, driven by the app instead of
+  # voice_assistant: no local alarm loop (the app plays the ringing), no
+  # micro_wake_word stop model (the app's stop word is armed instead).
+  - id: !remove timer_ringing
+  - platform: template
+    id: timer_ringing
+    optimistic: true
+    internal: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: id(vi_voice_since_ms) = millis();
+      - script.execute:
+          id: set_va_phase
+          phase: ${va_phase_timer_ringing}
+      - script.execute: vi_listen_for_stop
+      - script.execute: vi_duck_music
+      - script.execute: led_ring_apply_state
+    on_turn_off:
+      # Stopped here (tap) while the app still rings it: tell the app.
+      - if:
+          condition:
+            lambda: return id(vi_timer_ringing);
+          then:
+            - lambda: id(vi_timer_ringing) = false;
+            - voice_incubator.send_event: stop_timer
+      - script.execute: vi_listen_for_stop
+      - script.execute: vi_duck_music
+      - if:
+          condition:
+            media_player.is_announcing:
+              id: external_media_player
+          then:
+            - media_player.stop:
+                announcement: true
+                id: external_media_player
+      - if:
+          condition:
+            lambda: 'return id(va_phase) == ${va_phase_timer_ringing};'
+          then:
+            - script.execute:
+                id: set_va_phase
+                phase: ${va_phase_idle}
+      - script.execute: led_ring_apply_state
+
+interval:
+  # The base's on_timer_tick: redraw the countdown each second while the
+  # app reports a timer.
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: return id(va).shown > 0;
+          then:
+            - script.execute: refresh_timer_display
+            - script.execute: standby_screen_activity
+
+script:
+  - id: !remove start_wake_word
+  - id: !remove stop_wake_word
+  - id: !remove start_manual_va
+  - id: !remove stop_active_va
+  - id: !remove finish_va_reply
+  - id: !remove activate_stop_word_once
+  - id: !remove cancel_active_timer
+  - id: !remove play_sound
+
+  # Called by the base's mute switch and media player handlers. The app's
+  # wake word runs whenever the mic is unmuted (the mute switch mutes
+  # box_mic, which stops it), so there is nothing to start or stop here.
+  - id: start_wake_word
+    then:
+      - logger.log:
+          level: DEBUG
+          tag: vi
+          format: "wake word: always on under Voice Incubator (mute switch stops it)"
+  - id: stop_wake_word
+    then:
+      - logger.log:
+          level: DEBUG
+          tag: vi
+          format: "wake word: not stopped for media under Voice Incubator"
+
+  # Pull-up talk buttons (image set 1 or 2). As the base: pause music and
+  # resume after, show the avatar; then open a call with the app.
+  - id: start_manual_va
+    mode: restart
+    parameters:
+      image_set: int
+    then:
+      - if:
+          condition:
+            switch.is_off: mute
+          then:
+            - lambda: |-
+                id(vi_voice_since_ms) = millis();
+                id(manual_va_active) = true;
+                id(manual_va_resume_media) = id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_PLAYING;
+                id(active_image_set) = image_set;
+            - if:
+                condition:
+                  media_player.is_playing: external_media_player
+                then:
+                  - media_player.pause: external_media_player
+                  - wait_until:
+                      condition:
+                        not:
+                          media_player.is_playing: external_media_player
+                      timeout: 1s
+            - script.execute:
+                id: set_va_phase
+                phase: ${va_phase_waiting_for_command}
+            - voice_incubator.start: manual
+
+  # Tap anywhere while a voice phase shows (base touchscreen handler, which
+  # runs on finger-up). The talk button's own tap also ends in that handler,
+  # about 1 s later, after start_manual_va has already set the phase: ignore
+  # any touch that began before this call / ringing did.
+  - id: stop_active_va
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: 'return (int32_t) (id(touch_start_ms) - id(vi_voice_since_ms)) < 0;'
+          then:
+            - logger.log:
+                level: INFO
+                tag: vi
+                format: "tap ignored: it started before this call"
+          else:
+            - if:
+                condition:
+                  switch.is_on: timer_ringing
+                then:
+                  - switch.turn_off: timer_ringing
+                else:
+                  - if:
+                      condition:
+                        media_player.is_announcing:
+                          id: external_media_player
+                      then:
+                        - media_player.stop:
+                            announcement: true
+                            id: external_media_player
+                  - if:
+                      condition:
+                        voice_incubator.is_in_call:
+                      then:
+                        - voice_incubator.cancel:
+                  - script.execute: finish_va_reply
+
+  # The call is over and no follow-up started: back to the screen the user
+  # was on, music resumed if a pull-up talk paused it.
+  - id: finish_va_reply
+    mode: restart
+    then:
+      # A follow-up call (on_listen) starts within this window.
+      - delay: 400ms
+      - if:
+          condition:
+            lambda: return id(va_phase) == ${va_phase_error};
+          then:
+            - delay: 2500ms
+      - if:
+          condition:
+            or:
+              - lambda: return id(vi_call_active);
+              - switch.is_on: timer_ringing
+          then:
+            - logger.log:
+                tag: vi
+                format: "finish_va_reply: call continues, no reset"
+          else:
+            - lambda: |-
+                id(va_reply_active) = false;
+            - script.execute:
+                id: set_va_phase
+                phase: ${va_phase_idle}
+            - if:
+                condition:
+                  lambda: return id(manual_va_active);
+                then:
+                  - lambda: id(manual_va_active) = false;
+                  - if:
+                      condition:
+                        lambda: return id(manual_va_resume_media);
+                      then:
+                        - lambda: id(manual_va_resume_media) = false;
+                        - media_player.toggle: sendspin_group_media_player
+
+  # Base helper for the micro_wake_word stop model; the app's stop word is
+  # armed by vi_listen_for_stop instead. Kept as a no-op in case anything
+  # still calls it.
+  - id: activate_stop_word_once
+    then:
+      - script.execute: vi_listen_for_stop
+
+  # Cancel button on the timer screen: the app's timers are in HA's
+  # voice_timer_list for this area; the HA script cancels the soonest.
+  # It now passes the id of the timer on screen (picked with
+  # the +N button); empty means the soonest.
+  - id: cancel_active_timer
+    then:
+      - script.stop: cancel_timer_button_timeout
+      - lvgl.widget.hide: cancel_timer_button
+      - homeassistant.action:
+          action: script.voice_timer_cancel_soonest
+          data:
+            area_id: ${vi_timer_area}
+            timer_id: !lambda |-
+              const std::string &s = id(vi_timer_sel);
+              return (s.empty() || s[0] == '#') ? std::string("") : s;
+
+  # Names and ids of the running timers, soonest first, from Home
+  # Assistant (script.voice_timers_in_area, same order as the app's
+  # timer_progress). Run on every timer_progress event.
+  - id: vi_fetch_timer_names
+    mode: restart
+    then:
+      - homeassistant.action:
+          action: script.voice_timers_in_area
+          data:
+            area_id: ${vi_timer_area}
+          capture_response: true
+          on_success:
+            - lambda: |-
+                auto &src = id(va);
+                int k = 0;
+                for (JsonObjectConst t : response["timers"].as<JsonArrayConst>()) {
+                  if (k >= vi_shim::TimerSource::MAX) break;
+                  const char *tid = t["id"] | "";
+                  const char *tname = t["name"] | "";
+                  src.ids[k] = tid;
+                  src.names[k] = tname;
+                  src.totals[k] = t["total"] | 0;
+                  k++;
+                }
+                for (; k < vi_shim::TimerSource::MAX; k++) {
+                  src.ids[k].clear();
+                  src.names[k].clear();
+                  src.totals[k] = 0;
+                }
+            - script.execute: refresh_timer_display
+
+  # The base's play_sound, plus: flag own sounds so the app is not told
+  # about them (on_announcement above), and stay quiet in night mode except
+  # for priority sounds, as the Voice PE base does.
+  - id: play_sound
+    parameters:
+      priority: bool
+      sound_file: string
+    then:
+      - if:
+          condition:
+            lambda: 'return !id(vi_night) || priority;'
+          then:
+            - if:
+                condition:
+                  lambda: return priority;
+                then:
+                  - media_player.stop:
+                      id: external_media_player
+                      announcement: true
+            - lambda: |-
+                if ((id(external_media_player).state != media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING) || priority) {
+                  id(vi_playing_sound) = true;
+                  id(external_media_player)
+                    ->make_call()
+                    .set_media_url("audio-file://" + sound_file)
+                    .set_announcement(true)
+                    .perform();
+                }
+
+  # The call is over: tell Home Assistant once the reply (an announcement on
+  # this player) has finished, so the music resumes after it, not over it.
+  - id: send_assist_done
+    mode: restart
+    then:
+      - delay: 300ms
+      - wait_until:
+          condition:
+            not:
+              media_player.is_announcing: external_media_player
+          timeout: 60s
+      - homeassistant.event:
+          event: esphome.assist_audio_done
+          data:
+            satellite: ${satellite}
+
+  # ---- Voice Incubator helpers (from the Voice PE base) ----
+
+  # "Stop" listened for while a reply plays or a timer rings.
+  - id: vi_listen_for_stop
+    then:
+      - if:
+          condition:
+            lambda: return id(vi_responding) || id(vi_timer_ringing);
+          then:
+            - voice_incubator.enable_stop_word:
+          else:
+            - voice_incubator.disable_stop_word:
+
+  # Music down 20 dB while a call is open, a timer rings or the app
+  # announces; back up over 1 s when none is. Only the media input.
+  - id: vi_duck_music
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: return id(vi_call_active) || id(vi_timer_ringing) || id(vi_announcing) || id(vi_app_announcing) || id(vc).is_intercom();
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 20
+                duration: 0s
+          else:
+            - if:
+                condition:
+                  not:
+                    media_player.is_announcing: external_media_player
+                then:
+                  - mixer_speaker.apply_ducking:
+                      id: media_mixing_input
+                      decibel_reduction: 0
+                      duration: 1s
+
+  # The app's own audio at the media player's volume (same 0.4-0.85 range as
+  # the base's media player), silent when muted or at zero.
+  - id: vi_sync_call_volume
+    then:
+      - lambda: |-
+          const float volume = id(external_media_player).volume;
+          const bool silent = id(external_media_player).is_muted() || volume < 0.001f;
+          id(call_speaker).set_volume(silent ? 0.0f : remap<float, float>(volume, 0.0f, 1.0f, 0.4f, 0.85f));
+
+  # The wake word the app reports -> the base's avatar set (labels in the
+  # "Wake word 1/2 label" texts), compared without case, spaces or "_".
+  - id: vi_pick_image_set
+    parameters:
+      wake_word: string
+    then:
+      - lambda: |-
+          auto norm = [](std::string s) {
+            std::string out;
+            for (char c : s) {
+              if (c == ' ' || c == '_' || c == '-') continue;
+              out += (c >= 'A' && c <= 'Z') ? (char) (c - 'A' + 'a') : c;
+            }
+            return out;
+          };
+          const std::string w = norm(wake_word);
+          if (!w.empty() && w == norm(id(wake_word_2_label).state)) {
+            id(active_image_set) = 2;
+          } else {
+            id(active_image_set) = 1;
+          }
+
+voice_incubator:
+  id: vc
+  model: ${vi_model}
+  # One PDM mic (box_mic, 16 kHz 16-bit mono, base hardware). No second
+  # capture: the board has no AEC, so the app identifies speakers from this.
+  microphone:
+    microphone: box_mic
+    gain_factor: ${vi_stt_gain}
+  wake_microphone:
+    microphone: box_mic
+    gain_factor: ${vi_wake_gain}
+  speaker: call_speaker
+  output_sample_rate: 48000
+  # The display and Sendspin already use most internal RAM.
+  task_stack_in_psram: true
+
+  on_connected:
+    - logger.log:
+        tag: vi
+        format: "connected to the Voice Incubator app"
+    - script.execute: vi_sync_call_volume
+
+  on_disconnected:
+    - logger.log:
+        level: WARN
+        tag: vi
+        format: "Voice Incubator app disconnected"
+    - lambda: |-
+        id(vi_call_active) = false;
+        id(vi_responding) = false;
+    - if:
+        condition:
+          lambda: 'return id(va_phase) != ${va_phase_idle} && id(va_phase) != ${va_phase_timer_ringing};'
+        then:
+          - script.execute: finish_va_reply
+
+  on_call_start:
+    - lambda: |-
+        id(vi_call_active) = true;
+        id(va_reply_active) = false;
+        id(vi_voice_since_ms) = millis();
+        ESP_LOGI("vi", "call start: %s", wake_word.c_str());
+    - script.execute: vi_duck_music
+    # A new call cuts off whatever was being announced.
+    - if:
+        condition:
+          media_player.is_announcing:
+            id: external_media_player
+        then:
+          - media_player.stop:
+              announcement: true
+              id: external_media_player
+    # "stop" said outside a call: the app takes it as stopping the timer;
+    # leave the timer screen as it is.
+    - if:
+        condition:
+          lambda: 'return wake_word != "stop";'
+        then:
+          - if:
+              condition:
+                lambda: 'return wake_word != "manual" && wake_word != "follow_up";'
+              then:
+                - script.execute:
+                    id: vi_pick_image_set
+                    wake_word: !lambda return wake_word;
+                - if:
+                    condition:
+                      and:
+                        - switch.is_on: wake_word_sound_switch
+                        - lambda: return !id(vi_night);
+                    then:
+                      - lambda: 'id(play_sound)->execute(false, std::string("wake_word_sound"));'
+          - text_sensor.template.publish:
+              id: text_request
+              state: "..."
+          - text_sensor.template.publish:
+              id: text_response
+              state: "..."
+          - script.execute:
+              id: set_va_phase
+              phase: ${va_phase_waiting_for_command}
+    # Music pause in Home Assistant (same pattern as the other voice satellites): HA's automation pauses
+    # the room's music on this event and resumes it on assist_audio_done.
+    - script.stop: send_assist_done
+    - homeassistant.event:
+        event: esphome.assist_started
+        data:
+          satellite: ${satellite}
+
+  on_call_end:
+    - lambda: |-
+        id(vi_call_active) = false;
+        id(vi_responding) = false;
+        ESP_LOGI("vi", "call end: %s", reason.c_str());
+    - script.execute: vi_listen_for_stop
+    - script.execute: vi_duck_music
+    - if:
+        condition:
+          switch.is_off: timer_ringing
+        then:
+          - if:
+              condition:
+                media_player.is_announcing:
+                  id: external_media_player
+              then:
+                # Reply still playing: the base's media on_idle runs
+                # finish_va_reply when it ends.
+                - lambda: id(va_reply_active) = true;
+              else:
+                - script.execute: finish_va_reply
+    - script.execute: send_assist_done
+
+  # The app hung up wanting an answer: open the call that hears it.
+  on_listen:
+    - if:
+        condition:
+          switch.is_off: mute
+        then:
+          - voice_incubator.start:
+              wake_word: follow_up
+              preroll: 0ms
+
+  # "Stop" during a reply.
+  on_stop_word:
+    - voice_incubator.cancel:
+    - if:
+        condition:
+          media_player.is_announcing:
+            id: external_media_player
+        then:
+          - media_player.stop:
+              announcement: true
+              id: external_media_player
+
+  on_event:
+    - lambda: 'ESP_LOGD("vi", "event: %s", event_type.c_str());'
+    - if:
+        condition:
+          lambda: 'return event_type == "listening";'
+        then:
+          - script.execute:
+              id: set_va_phase
+              phase: ${va_phase_listening}
+    - if:
+        condition:
+          lambda: 'return event_type == "processing";'
+        then:
+          - script.execute:
+              id: set_va_phase
+              phase: ${va_phase_thinking}
+    - if:
+        condition:
+          lambda: 'return event_type == "recognized" || event_type == "not_recognized";'
+        then:
+          - text_sensor.template.publish:
+              id: text_request
+              state: !lambda 'return event_data.get(event_type == "recognized" ? "text" : "heard");'
+    - if:
+        condition:
+          lambda: 'return event_type == "responding";'
+        then:
+          - lambda: id(vi_responding) = true;
+          - text_sensor.template.publish:
+              id: text_response
+              state: !lambda 'return event_data.get("text");'
+          - script.execute:
+              id: set_va_phase
+              phase: ${va_phase_replying}
+          - script.execute: vi_listen_for_stop
+    # A command that failed: the base's error screen, held by finish_va_reply.
+    - if:
+        condition:
+          lambda: 'return event_type == "result" && !event_data.get_bool("ok", true) && id(va_phase) != ${va_phase_replying};'
+        then:
+          - script.execute:
+              id: set_va_phase
+              phase: ${va_phase_error}
+    - if:
+        condition:
+          lambda: 'return event_type == "timer_progress";'
+        then:
+          - lambda: |-
+              id(va).shown = event_data.get_int("shown");
+              id(va).remaining = event_data.get_float("remaining");
+              id(va).total = event_data.get_float("total", id(va).remaining);
+              id(va).paused = event_data.get_int("paused") != 0;
+              id(va).received_ms = millis();
+              // Every running timer; an older app sends
+              // only the soonest.
+              const int n = std::min(event_data.get_int("count", id(va).shown > 0 ? 1 : 0), (int) vi_shim::TimerSource::MAX);
+              id(va).count = std::max(0, n);
+              id(va).scale = event_data.get_float("scale", id(va).total);
+              for (int k = 0; k < id(va).count; k++) {
+                id(va).lefts[k] = event_data.get_float("left" + std::to_string(k), id(va).remaining);
+                id(va).colors[k] = event_data.get_int("color" + std::to_string(k), -1);
+              }
+          - script.execute: refresh_timer_display
+          - if:
+              condition:
+                lambda: 'return id(va).count > 0;'
+              then:
+                - script.execute: vi_fetch_timer_names
+          - script.execute: standby_screen_activity
+          # A new timer moves no page (carousel).
+    - if:
+        condition:
+          lambda: 'return event_type == "timer_ringing";'
+        then:
+          - lambda: id(vi_timer_ringing) = true;
+          - script.execute: refresh_timer_display
+          - switch.turn_on: timer_ringing
+    - if:
+        condition:
+          lambda: 'return event_type == "timer_stopped";'
+        then:
+          # Cleared first, so the switch does not send stop_timer back.
+          - lambda: id(vi_timer_ringing) = false;
+          - switch.turn_off: timer_ringing
+    - if:
+        condition:
+          lambda: 'return event_type == "announcement";'
+        then:
+          - lambda: id(vi_app_announcing) = event_data.get_bool("active");
+          - script.execute: vi_duck_music
+    - if:
+        condition:
+          lambda: 'return event_type == "night";'
+        then:
+          - lambda: id(vi_night) = event_data.get_bool("on");

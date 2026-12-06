@@ -1,0 +1,673 @@
+# ============================================================================
+#  GROUP button and GROUP picker Package applied after the base.
+#
+#  Why the own button: RealDeco's controls_group_button sends sendspin.switch
+#  on a plain tap, and the base's swipe handler clears the pressed state of
+#  every player-controls button except GROUP, so a swipe that started on it
+#  switched the group. The base button is hidden and this one sits in exactly
+#  its place, same look.
+#
+#  Now: a tap (not a swipe) opens the GROUP picker, a full-screen black
+#  overlay on the top layer. It lists the rooms that are playing, from the HA
+#  sensor ${group_options_entity}: "none" or entries "<room>|<N>|<C>" joined
+#  by ';' (N = other speakers in that group, C = 1 if this room is in it).
+#  - room pill -> HA script.knob_group_join (room_player, leader_name), close;
+#    the orange pill (the group this room is in) only closes.
+#  - Leave group (only when in a group) -> HA script.knob_group_leave, close.
+#  - Cancel -> close. Swipe up closes (once the list is scrolled to its end);
+#    other swipes do nothing (base touch handler). A knob turn shows the
+#    volume screen above it. A page change or a voice call closes it.
+#  The base touch handler, set_ui_phase and set_va_phase read
+#  group_picker_open / call group_picker_close, so this file is required.
+#
+#  Undo: git revert the commit on branch nav-carousel.
+# ============================================================================
+
+globals:
+  - id: vi_group_btn_done
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # GROUP picker shown (the base touch handler and page changes read it).
+  - id: group_picker_open
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # The list was scrolled to its end when the touch began: a swipe up closes.
+  - id: group_picker_at_end
+    type: bool
+    restore_value: no
+    initial_value: "true"
+  # Room names of the pills on show (pill k = entry k), and the pill of the
+  # group this room is in (-1 = none).
+  - id: group_picker_names
+    type: std::vector<std::string>
+    restore_value: no
+  - id: group_picker_current
+    type: int
+    restore_value: no
+    initial_value: "-1"
+
+text_sensor:
+  - platform: homeassistant
+    id: group_options
+    entity_id: ${group_options_entity}
+    internal: true
+    on_value:
+      - if:
+          condition:
+            lambda: 'return id(group_picker_open);'
+          then:
+            - script.execute: group_picker_build
+
+script:
+  # Reads the sensor and lays out the pills: from y 146 (centre) every 50 px,
+  # then Leave group (in a group only), then Cancel. Empty list: a grey line
+  # and Cancel only.
+  - id: group_picker_build
+    then:
+      - lambda: |-
+          std::string s = id(group_options).has_state() ? id(group_options).state : std::string("none");
+          auto &names = id(group_picker_names);
+          names.clear();
+          int counts[6] = {0, 0, 0, 0, 0, 0};
+          int cur = -1;
+          if (s != "none" && s != "unknown" && s != "unavailable") {
+            size_t pos = 0;
+            while (pos < s.size() && names.size() < 6) {
+              size_t end = s.find(';', pos);
+              if (end == std::string::npos) end = s.size();
+              const std::string e = s.substr(pos, end - pos);
+              pos = end + 1;
+              const size_t b1 = e.find('|');
+              if (b1 == std::string::npos || b1 == 0) continue;
+              const size_t b2 = e.find('|', b1 + 1);
+              const std::string n = e.substr(b1 + 1, b2 == std::string::npos ? std::string::npos : b2 - b1 - 1);
+              const std::string c = b2 == std::string::npos ? std::string("0") : e.substr(b2 + 1);
+              const int k = (int) names.size();
+              names.push_back(e.substr(0, b1));
+              counts[k] = atoi(n.c_str());
+              if (cur < 0 && atoi(c.c_str()) == 1) cur = k;
+            }
+          }
+          id(group_picker_current) = cur;
+          const int n = (int) names.size();
+          lv_label_set_text(id(group_picker_title), cur >= 0 ? "In a group" : "Join a group");
+
+          lv_obj_t *pills[6] = {id(group_pick_0), id(group_pick_1), id(group_pick_2),
+                                id(group_pick_3), id(group_pick_4), id(group_pick_5)};
+          lv_obj_t *labels[6] = {id(group_pick_0_label), id(group_pick_1_label), id(group_pick_2_label),
+                                 id(group_pick_3_label), id(group_pick_4_label), id(group_pick_5_label)};
+          lv_obj_t *badges[6] = {id(group_pick_0_badge), id(group_pick_1_badge), id(group_pick_2_badge),
+                                 id(group_pick_3_badge), id(group_pick_4_badge), id(group_pick_5_badge)};
+          lv_obj_t *count_labels[6] = {id(group_pick_0_count), id(group_pick_1_count), id(group_pick_2_count),
+                                       id(group_pick_3_count), id(group_pick_4_count), id(group_pick_5_count)};
+          int y = 146;  // centre of the next item, screen pixels
+          int items = 0;
+          for (int k = 0; k < 6; k++) {
+            if (k >= n) {
+              lv_obj_add_flag(pills[k], LV_OBJ_FLAG_HIDDEN);
+              continue;
+            }
+            const bool here = k == cur;
+            lv_obj_set_y(pills[k], y - 180);
+            // The group this room is in: filled in the Group colour, ink text
+            // (design language: orange = Group everywhere).
+            lv_obj_set_style_bg_color(pills[k], lv_color_hex(here ? theme::GROUP : theme::SURFACE), 0);
+            lv_obj_set_style_border_width(pills[k], here ? 0 : 2, 0);
+            lv_obj_set_style_text_color(labels[k], lv_color_hex(here ? theme::INK : theme::TEXT), 0);
+            // Figtree has no tick glyph (U+2713), so the orange pill has no prefix.
+            lv_label_set_text(labels[k], names[k].c_str());
+            if (counts[k] > 0) {
+              lv_label_set_text_fmt(count_labels[k], "+%d", counts[k]);
+              // Badge: ink with orange text on the orange pill, orange with
+              // ink text on the others.
+              lv_obj_set_style_bg_color(badges[k], lv_color_hex(here ? theme::INK : theme::GROUP), 0);
+              lv_obj_set_style_text_color(count_labels[k], lv_color_hex(here ? theme::GROUP : theme::INK), 0);
+              lv_obj_clear_flag(badges[k], LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_width(labels[k], 160);
+              lv_obj_align(labels[k], LV_ALIGN_CENTER, -12, 0);
+            } else {
+              lv_obj_add_flag(badges[k], LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_width(labels[k], 200);
+              lv_obj_align(labels[k], LV_ALIGN_CENTER, 0, 0);
+            }
+            lv_obj_clear_flag(pills[k], LV_OBJ_FLAG_HIDDEN);
+            y += 50;
+            items++;
+          }
+          if (n == 0) {
+            lv_obj_clear_flag(id(group_picker_none), LV_OBJ_FLAG_HIDDEN);
+            y = 206;
+          } else {
+            lv_obj_add_flag(id(group_picker_none), LV_OBJ_FLAG_HIDDEN);
+          }
+          if (cur >= 0) {
+            lv_obj_set_y(id(group_pick_leave), y - 180);
+            lv_obj_clear_flag(id(group_pick_leave), LV_OBJ_FLAG_HIDDEN);
+            y += 50;
+            items++;
+          } else {
+            lv_obj_add_flag(id(group_pick_leave), LV_OBJ_FLAG_HIDDEN);
+          }
+          lv_obj_set_y(id(group_pick_cancel), y - 180);
+          items++;
+          // Up to four items fit the round screen (last centre y 296); more
+          // scroll, with room below the last one to bring it up.
+          lv_obj_set_style_pad_bottom(id(group_picker_overlay), items > 4 ? 60 : 0, 0);
+          lv_obj_update_layout(id(group_picker_overlay));
+          lv_obj_scroll_to_y(id(group_picker_overlay), 0, LV_ANIM_OFF);
+
+  - id: group_picker_show
+    then:
+      - script.execute: group_picker_build
+      - lambda: |-
+          id(group_picker_open) = true;
+          lv_obj_clear_flag(id(group_picker_overlay), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_move_foreground(id(group_picker_overlay));
+      - script.execute: home_timeout
+
+  - id: group_picker_close
+    then:
+      - lambda: |-
+          id(group_picker_open) = false;
+          lv_obj_add_flag(id(group_picker_overlay), LV_OBJ_FLAG_HIDDEN);
+
+  # Room pill k: join that room's group, then close. The group this room is
+  # already in (the orange pill) only closes.
+  - id: group_picker_pick
+    parameters:
+      k: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return k != id(group_picker_current) && k >= 0 &&
+                     k < (int) id(group_picker_names).size();
+          then:
+            - homeassistant.action:
+                action: script.knob_group_join
+                data:
+                  room_player: "${music_player_entity}"
+                  leader_name: !lambda 'return id(group_picker_names)[k];'
+      - script.execute: group_picker_close
+
+lvgl:
+  top_layer:
+    widgets:
+      # GROUP picker: square and solid black like
+      # the volume overlay; scrolls when the list does not fit. Item y values
+      # here are placeholders: group_picker_build places them.
+      - obj:
+          id: group_picker_overlay
+          align: CENTER
+          width: 360
+          height: 360
+          radius: 0
+          bg_color: 0x000000
+          bg_opa: COVER
+          border_width: 0
+          pad_all: 0
+          clickable: true
+          scrollable: true
+          scroll_dir: VER
+          scrollbar_mode: "OFF"
+          hidden: true
+          widgets:
+            - label:
+                id: group_picker_icon
+                align: CENTER
+                y: -118
+                text: "\U000F0849"  # MDI account-group
+                text_color: 0xFFFFFF
+                text_font: font_mdi_timer
+            - label:
+                id: group_picker_title
+                align: CENTER
+                y: -82
+                text: "Join a group"
+                text_color: 0xFFFFFF
+                text_font: font_ui_label
+            - label:
+                id: group_picker_none
+                align: CENTER
+                y: -17
+                text: "No other room is playing"
+                text_color: 0x9AA4B2
+                text_font: font_ui_label
+                hidden: true
+            - button:
+                id: group_pick_0
+                align: CENTER
+                y: -34
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute:
+                            id: group_picker_pick
+                            k: 0
+                widgets:
+                  - label:
+                      id: group_pick_0_label
+                      align: CENTER
+                      width: 200
+                      long_mode: DOT
+                      text_align: CENTER
+                      text: ""
+                      text_color: 0xFFFFFF
+                      text_font: font_ui_pill
+                  - obj:
+                      id: group_pick_0_badge
+                      align: RIGHT_MID
+                      x: -8
+                      width: 26
+                      height: 24
+                      radius: 12
+                      bg_color: 0xFF9F2E
+                      bg_opa: COVER
+                      border_width: 0
+                      pad_all: 0
+                      clickable: false
+                      scrollable: false
+                      hidden: true
+                      widgets:
+                        - label:
+                            id: group_pick_0_count
+                            align: CENTER
+                            text: "+0"
+                            text_color: 0x0B0E12
+                            text_font: font_ui_label
+            - button:
+                id: group_pick_1
+                align: CENTER
+                y: 16
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute:
+                            id: group_picker_pick
+                            k: 1
+                widgets:
+                  - label:
+                      id: group_pick_1_label
+                      align: CENTER
+                      width: 200
+                      long_mode: DOT
+                      text_align: CENTER
+                      text: ""
+                      text_color: 0xFFFFFF
+                      text_font: font_ui_pill
+                  - obj:
+                      id: group_pick_1_badge
+                      align: RIGHT_MID
+                      x: -8
+                      width: 26
+                      height: 24
+                      radius: 12
+                      bg_color: 0xFF9F2E
+                      bg_opa: COVER
+                      border_width: 0
+                      pad_all: 0
+                      clickable: false
+                      scrollable: false
+                      hidden: true
+                      widgets:
+                        - label:
+                            id: group_pick_1_count
+                            align: CENTER
+                            text: "+0"
+                            text_color: 0x0B0E12
+                            text_font: font_ui_label
+            - button:
+                id: group_pick_2
+                align: CENTER
+                y: 66
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute:
+                            id: group_picker_pick
+                            k: 2
+                widgets:
+                  - label:
+                      id: group_pick_2_label
+                      align: CENTER
+                      width: 200
+                      long_mode: DOT
+                      text_align: CENTER
+                      text: ""
+                      text_color: 0xFFFFFF
+                      text_font: font_ui_pill
+                  - obj:
+                      id: group_pick_2_badge
+                      align: RIGHT_MID
+                      x: -8
+                      width: 26
+                      height: 24
+                      radius: 12
+                      bg_color: 0xFF9F2E
+                      bg_opa: COVER
+                      border_width: 0
+                      pad_all: 0
+                      clickable: false
+                      scrollable: false
+                      hidden: true
+                      widgets:
+                        - label:
+                            id: group_pick_2_count
+                            align: CENTER
+                            text: "+0"
+                            text_color: 0x0B0E12
+                            text_font: font_ui_label
+            - button:
+                id: group_pick_3
+                align: CENTER
+                y: 116
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute:
+                            id: group_picker_pick
+                            k: 3
+                widgets:
+                  - label:
+                      id: group_pick_3_label
+                      align: CENTER
+                      width: 200
+                      long_mode: DOT
+                      text_align: CENTER
+                      text: ""
+                      text_color: 0xFFFFFF
+                      text_font: font_ui_pill
+                  - obj:
+                      id: group_pick_3_badge
+                      align: RIGHT_MID
+                      x: -8
+                      width: 26
+                      height: 24
+                      radius: 12
+                      bg_color: 0xFF9F2E
+                      bg_opa: COVER
+                      border_width: 0
+                      pad_all: 0
+                      clickable: false
+                      scrollable: false
+                      hidden: true
+                      widgets:
+                        - label:
+                            id: group_pick_3_count
+                            align: CENTER
+                            text: "+0"
+                            text_color: 0x0B0E12
+                            text_font: font_ui_label
+            - button:
+                id: group_pick_4
+                align: CENTER
+                y: 166
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute:
+                            id: group_picker_pick
+                            k: 4
+                widgets:
+                  - label:
+                      id: group_pick_4_label
+                      align: CENTER
+                      width: 200
+                      long_mode: DOT
+                      text_align: CENTER
+                      text: ""
+                      text_color: 0xFFFFFF
+                      text_font: font_ui_pill
+                  - obj:
+                      id: group_pick_4_badge
+                      align: RIGHT_MID
+                      x: -8
+                      width: 26
+                      height: 24
+                      radius: 12
+                      bg_color: 0xFF9F2E
+                      bg_opa: COVER
+                      border_width: 0
+                      pad_all: 0
+                      clickable: false
+                      scrollable: false
+                      hidden: true
+                      widgets:
+                        - label:
+                            id: group_pick_4_count
+                            align: CENTER
+                            text: "+0"
+                            text_color: 0x0B0E12
+                            text_font: font_ui_label
+            - button:
+                id: group_pick_5
+                align: CENTER
+                y: 216
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute:
+                            id: group_picker_pick
+                            k: 5
+                widgets:
+                  - label:
+                      id: group_pick_5_label
+                      align: CENTER
+                      width: 200
+                      long_mode: DOT
+                      text_align: CENTER
+                      text: ""
+                      text_color: 0xFFFFFF
+                      text_font: font_ui_pill
+                  - obj:
+                      id: group_pick_5_badge
+                      align: RIGHT_MID
+                      x: -8
+                      width: 26
+                      height: 24
+                      radius: 12
+                      bg_color: 0xFF9F2E
+                      bg_opa: COVER
+                      border_width: 0
+                      pad_all: 0
+                      clickable: false
+                      scrollable: false
+                      hidden: true
+                      widgets:
+                        - label:
+                            id: group_pick_5_count
+                            align: CENTER
+                            text: "+0"
+                            text_color: 0x0B0E12
+                            text_font: font_ui_label
+            # Leave group: shown only when this room is in a listed group.
+            - button:
+                id: group_pick_leave
+                align: CENTER
+                y: 66
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0xFF5A4E
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                hidden: true
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - homeassistant.action:
+                            action: script.knob_group_leave
+                            data:
+                              room_player: "${music_player_entity}"
+                        - script.execute: group_picker_close
+                widgets:
+                  - label:
+                      align: CENTER
+                      text: "Leave group"
+                      text_color: 0xFF5A4E
+                      text_font: font_ui_pill
+            - button:
+                id: group_pick_cancel
+                align: CENTER
+                y: 26
+                width: 230
+                height: 42
+                radius: 21
+                bg_color: 0x151A22
+                bg_opa: COVER
+                border_color: 0x2A3240
+                border_width: 2
+                shadow_width: 0
+                pad_all: 0
+                pressed:
+                  bg_color: 0x2A3240
+                on_click:
+                  - if:
+                      condition:
+                        lambda: 'return !id(touch_swipe_detected);'
+                      then:
+                        - script.execute: group_picker_close
+                widgets:
+                  - label:
+                      align: CENTER
+                      text: "Cancel"
+                      text_color: 0x9AA4B2
+                      text_font: font_ui_pill
+
+  pages:
+    - id: !extend player_controls_page
+      widgets:
+        - button:
+            id: vi_group_button
+            align: CENTER
+            x: 0
+            y: 112
+            width: 100
+            height: 48
+            radius: 24
+            bg_color: 0x151A22
+            bg_opa: COVER
+            border_color: 0x2A3240
+            border_width: 1
+            shadow_width: 0
+            pressed:
+              bg_color: 0x2A3240
+              border_color: 0x2A3240
+              border_width: 1
+            # A tap opens the GROUP picker; a swipe that starts here does not.
+            on_click:
+              - if:
+                  condition:
+                    lambda: 'return !id(touch_swipe_detected);'
+                  then:
+                    - script.execute: group_picker_show
+            widgets:
+              - label:
+                  id: vi_group_label
+                  align: CENTER
+                  text: "Group"
+                  text_color: 0xFFFFFF
+                  text_font: font_ui_label
+
+interval:
+  - interval: 100ms
+    then:
+      - if:
+          condition:
+            lambda: return !id(vi_group_btn_done);
+          then:
+            - lvgl.widget.hide: controls_group_button
+            - lambda: id(vi_group_btn_done) = true;

@@ -1,0 +1,69 @@
+# ============================================================
+# Guition JC3636K718C knob firmware: the whole firmware in one package.
+# ============================================================
+# A device file sets the name, secrets, Wi-Fi network and
+# substitutions, and pulls this file from git:
+#   packages:
+#     knob:
+#       url: https://git.example.com/<owner>/esphome-devices
+#       ref: main
+#       username: <git user>
+#       password: !secret gitea_token
+#       files: [guition-knob/guition-knob.yaml]
+#       refresh: 0s
+# File paths in this repo (includes, images) are written relative to the
+# YAML file that uses them, so they resolve inside the downloaded copy.
+# ============================================================
+
+esphome:
+  includes:
+    # Cover-fit for album art (relative to this file).
+    - ui/art_fit.h
+    # Now Playing from HA: timestamp and album art URL helpers.
+    - ui/room_np.h
+    # Design language colours (theme::BG, theme::SURFACE, ...).
+    - ui/theme.h
+
+packages:
+  # Base: our own copy of RealDeco's knob firmware (base/README.md); no longer
+  # pulled from RealDeco's GitHub.
+  sendspin_guition: !include base/realdeco-guition-knob-1.85-v2.yaml
+  voice_incubator: !include guition-incubator/incubator.yaml
+  # No characters: the voice screen shows only Listening / Thinking / Responding.
+  plain_voice_screen: !include guition-incubator/plain-voice-screen.yaml
+  # GROUP button: a tap opens the GROUP picker (join / leave a group).
+  group_button: !include guition-incubator/group-button.yaml
+
+wifi:
+  # The base opens a passwordless fallback AP + captive portal, which also
+  # accepts unauthenticated firmware uploads (ota web_server). Removed;
+  # USB (improv_serial) stays for recovery.
+  ap: !remove
+
+captive_portal: !remove
+
+# Diagnostics. A weak 2.4 GHz link (about -75..-77 dBm, many retries, roams)
+# showed up behind Sendspin drops; these let the device report it itself. Measurement only, no behaviour change.
+sensor:
+  # Signal at the knob, every 10 s.
+  - platform: wifi_signal
+    name: WiFi Signal
+    update_interval: 10s
+    entity_category: diagnostic
+  # Resets on reboot: tells a reboot from a Wi-Fi drop.
+  - platform: uptime
+    name: Uptime
+    entity_category: diagnostic
+  # Longest main-loop pass in each debug interval: shows the board stalling.
+  - platform: debug
+    loop_time:
+      name: Loop Time
+      entity_category: diagnostic
+
+text_sensor:
+  # Which access point it is on (roams show as a change).
+  - platform: wifi_info
+    bssid:
+      name: WiFi BSSID
+      entity_category: diagnostic
+
