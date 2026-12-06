@@ -6,12 +6,6 @@ ESPHome firmware packages for home devices. Each folder is one device type; a de
 |---|---|
 | [`guition-knob/`](guition-knob/) | Guition JC3636K718C rotary knob with a 1.85" round display (ESP32-S3) |
 
-## Guition knob: navigation
-
-[![Guition knob navigation: every screen, swipe, tap, knob action and automatic change](guition-knob/docs/navigation.png)](guition-knob/docs/navigation.png)
-
-Every screen at its real 360x360 size, drawn from the firmware code. Click for full size. Artwork credits and licences: [guition-knob/docs/ARTWORK-CREDITS.md](guition-knob/docs/ARTWORK-CREDITS.md) (the picture contains CC BY-SA artwork and is shared under CC BY-SA 4.0).
-
 ## Example device file
 
 Saved in the ESPHome Builder config folder (e.g. `my-knob.yaml`). All values are placeholders.
