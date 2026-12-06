@@ -9,6 +9,8 @@ It is a Home Assistant voice satellite and room controller:
 - Diagnostic sensors (Wi-Fi signal, BSSID, uptime, loop time).
 - The fallback AP and captive portal of the base are removed.
 
+Navigation overview: [docs/navigation.png](docs/navigation.png).
+
 Started from RealDeco/sendspin-guition (MIT, see `LICENSE.realdeco` and `base/README.md`); it is now its own firmware and does not follow upstream.
 
 ## Layout
