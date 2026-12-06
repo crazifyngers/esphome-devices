@@ -2,6 +2,8 @@
 
 > **Created by [RealDeco](https://github.com/RealDeco).** This configuration is RealDeco's Guition knob firmware from **[RealDeco/sendspin-guition](https://github.com/RealDeco/sendspin-guition)**, used under the MIT licence ([LICENSE.realdeco](LICENSE.realdeco)). This folder carries local changes on top of it; the original design and most of the code are his.
 
+> **Use of AI.** RealDeco wrote the original firmware. The changes in this folder on top of his work (the voice overlay, the redesigned screens and navigation, the `ui/` headers, the comments and this documentation) were written by an AI coding agent (Anthropic's Claude) under the maintainer's direction, and tested by the maintainer on the device. See [Use of AI](../README.md#use-of-ai) in the main README.
+
 ESPHome firmware for the Guition JC3636K718C knob (1.85" round 360x360 display, ESP32-S3, rotary encoder, LED ring).
 It is a Home Assistant voice satellite and room controller:
 

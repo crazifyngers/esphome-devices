@@ -57,6 +57,14 @@ Secrets (`!secret ...`) live only in the Builder's `secrets.yaml`, never in this
 
 Run `esphome config` on a copy of the tree with stub secrets (no compile; the Builder compiles).
 
+## Use of AI
+
+The code, comments and documentation in this repository were written by an AI coding agent (Anthropic's Claude), working from the maintainer's instructions. The maintainer decided what to build, approved each change and tested the firmware on the real devices; the AI wrote the changes. Not every line has been reviewed by hand, so read and test the code before you rely on it.
+
+Pictures in `docs/` folders, such as the knob navigation overview, were drawn by scripts the AI wrote. The album covers shown in them are real, Creative Commons licensed artwork (see each folder's `ARTWORK-CREDITS.md`), not AI-generated images.
+
+Third-party code a folder is based on was written by its original authors; see that folder's README for credit.
+
 ## Licence
 
 MIT, see `LICENSE`, except where a folder says otherwise:
