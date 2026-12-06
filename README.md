@@ -39,7 +39,7 @@ packages:
     url: https://git.example.com/<owner>/esphome-devices
     ref: main
     username: <git user>
-    password: !secret gitea_token
+    password: !secret git_token
     files: [guition-knob/guition-knob.yaml]
     refresh: 0s
 ```
