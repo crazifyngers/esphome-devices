@@ -106,7 +106,7 @@ script:
           int items = 0;
           for (int k = 0; k < 6; k++) {
             if (k >= n) {
-              lv_obj_add_flag(pills[k], LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_hidden(pills[k], true);
               continue;
             }
             const bool here = k == cur;
@@ -124,31 +124,31 @@ script:
               // ink text on the others.
               lv_obj_set_style_bg_color(badges[k], lv_color_hex(here ? theme::INK : theme::GROUP), 0);
               lv_obj_set_style_text_color(count_labels[k], lv_color_hex(here ? theme::GROUP : theme::INK), 0);
-              lv_obj_clear_flag(badges[k], LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_hidden(badges[k], false);
               lv_obj_set_width(labels[k], 160);
               lv_obj_align(labels[k], LV_ALIGN_CENTER, -12, 0);
             } else {
-              lv_obj_add_flag(badges[k], LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_hidden(badges[k], true);
               lv_obj_set_width(labels[k], 200);
               lv_obj_align(labels[k], LV_ALIGN_CENTER, 0, 0);
             }
-            lv_obj_clear_flag(pills[k], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(pills[k], false);
             y += 50;
             items++;
           }
           if (n == 0) {
-            lv_obj_clear_flag(id(group_picker_none), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(group_picker_none), false);
             y = 206;
           } else {
-            lv_obj_add_flag(id(group_picker_none), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(group_picker_none), true);
           }
           if (cur >= 0) {
             lv_obj_set_y(id(group_pick_leave), y - 180);
-            lv_obj_clear_flag(id(group_pick_leave), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(group_pick_leave), false);
             y += 50;
             items++;
           } else {
-            lv_obj_add_flag(id(group_pick_leave), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(group_pick_leave), true);
           }
           lv_obj_set_y(id(group_pick_cancel), y - 180);
           items++;
@@ -163,7 +163,7 @@ script:
       - script.execute: group_picker_build
       - lambda: |-
           id(group_picker_open) = true;
-          lv_obj_clear_flag(id(group_picker_overlay), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(group_picker_overlay), false);
           lv_obj_move_foreground(id(group_picker_overlay));
       - script.execute: home_timeout
 
@@ -171,7 +171,7 @@ script:
     then:
       - lambda: |-
           id(group_picker_open) = false;
-          lv_obj_add_flag(id(group_picker_overlay), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(group_picker_overlay), true);
 
   # Room pill k: join that room's group, then close. The group this room is
   # already in (the orange pill) only closes.

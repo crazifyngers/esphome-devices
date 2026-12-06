@@ -23,6 +23,8 @@ esphome:
     - ui/room_np.h
     # Design language colours (theme::BG, theme::SURFACE, ...).
     - ui/theme.h
+    # Slower text scroll and comma-joined artists (Now Playing, Controls).
+    - ui/scroll_text.h
 
 packages:
   # Base: our own copy of RealDeco's knob firmware (base/README.md); no longer

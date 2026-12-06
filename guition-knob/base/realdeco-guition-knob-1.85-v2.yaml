@@ -1,4 +1,10 @@
 substitutions:
+  # Controls goes back to Now Playing this long after the last touch or knob
+  # turn while music plays (RealDeco's player_controls_timeout).
+  controls_timeout_ms: "3000"
+  # Music area: the room counts as playing while HA says
+  # "playing" or for 10 s after a playlist was started (music_grace_until).
+  music_active: '(id(room_playing) || id(room_state).state == "playing" || (id(music_grace_until) != 0 && (int32_t) (id(music_grace_until) - millis()) > 0))'
   # Music Assistant player for this knob, for seeking (hold previous/next). Set in
   # the device file; empty = no seeking.
   music_player_entity: ""
@@ -130,6 +136,7 @@ esphome:
           id: set_va_phase
           phase: ${va_phase_idle}
       - script.execute: refresh_playlist_labels
+      - script.execute: refresh_playlist_layout
       - script.execute: refresh_pulldown_labels
       - script.execute: refresh_scene_labels
       - script.execute: refresh_shuffle_repeat_buttons
@@ -277,6 +284,12 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
+  # millis() until which the room counts as playing although HA has not said
+  # so yet (a playlist was just started); 0 = no grace.
+  - id: music_grace_until
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
   # Album art image on show: 0 = room_art_a, 1 = room_art_b.
   - id: room_art_front
     type: int
@@ -425,19 +438,12 @@ globals:
     type: int
     restore_value: no
     initial_value: "${ui_phase_standby}"
-  - id: pullup_origin_page
-    type: int
+  # Lights list scrolled to its top when the touch began: only then does a
+  # swipe down from the top edge open the Assistant.
+  - id: pulldown_at_top
+    type: bool
     restore_value: no
-    initial_value: "1"
-  - id: pulldown_menu_index
-    type: int
-    restore_value: no
-    initial_value: "1"
-  # Bit 0 scenes, bit 1 lights 1-4, bit 2 lights 5-8: pages with something on them.
-  - id: pulldown_page_mask
-    type: int
-    restore_value: no
-    initial_value: "2"
+    initial_value: "true"
   - id: brightness_slider_light_index
     type: int
     restore_value: no
@@ -633,9 +639,9 @@ image:
                 id: pullup_background_widget
                 src: standby_background_image
             - lambda: |-
-                lv_obj_clear_flag(id(standby_background_widget), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(pulldown_background_widget), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(pullup_background_widget), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(standby_background_widget), false);
+                lv_obj_set_hidden(id(pulldown_background_widget), false);
+                lv_obj_set_hidden(id(pullup_background_widget), false);
 
 
 ### Album art from Home Assistant (the room player's entity_picture). Two
@@ -954,6 +960,7 @@ binary_sensor:
         - script.execute: standby_screen_activity
         # A knob turn restarts the home timeout; it never changes the page.
         - script.execute: home_timeout
+        - script.execute: controls_timeout
         - script.execute: haptic_click
         - if:
             condition:
@@ -967,7 +974,7 @@ binary_sensor:
               # up change the volume.
               - lambda: |-
                   bool showing = id(volume_slider_open) &&
-                                 !lv_obj_has_flag(id(player_volume_overlay), LV_OBJ_FLAG_HIDDEN);
+                                 !lv_obj_is_hidden(id(player_volume_overlay));
                   if (showing) {
                     const int t = id(pullup_player_target);
                     if (t == 2) {
@@ -1003,6 +1010,7 @@ binary_sensor:
         - script.execute: standby_screen_activity
         # A knob turn restarts the home timeout; it never changes the page.
         - script.execute: home_timeout
+        - script.execute: controls_timeout
         - script.execute: haptic_click
         - if:
             condition:
@@ -1016,7 +1024,7 @@ binary_sensor:
               # up change the volume.
               - lambda: |-
                   bool showing = id(volume_slider_open) &&
-                                 !lv_obj_has_flag(id(player_volume_overlay), LV_OBJ_FLAG_HIDDEN);
+                                 !lv_obj_is_hidden(id(player_volume_overlay));
                   if (showing) {
                     const int t = id(pullup_player_target);
                     if (t == 2) {
@@ -1125,6 +1133,8 @@ touchscreen:
             id(group_picker_at_end) = lv_obj_get_scroll_bottom(id(group_picker_overlay)) <= 0;
             // Playlists: a swipe down leaves only once the list is at its top.
             id(playlist_at_top) = lv_obj_get_scroll_top(id(playlist_list)) <= 0;
+            // Lights: same, for the Assistant swipe.
+            id(pulldown_at_top) = id(pulldown_list) == nullptr || lv_obj_get_scroll_top(id(pulldown_list)) <= 0;
     on_update:
       then:
         - lambda: |-
@@ -1168,6 +1178,8 @@ touchscreen:
             id(touch_active) = false;
             // Any touch restarts the home timeout (carousel).
             id(home_timeout)->execute();
+            // Controls while music plays: 3 s after this touch it returns to Now Playing.
+            id(controls_timeout)->execute();
 
             const int dx = id(touch_last_x) - id(touch_start_x);
             const int dy = id(touch_last_y) - id(touch_start_y);
@@ -1214,32 +1226,33 @@ touchscreen:
                 // Carousel: Clock, Music, Lights, looping.
                 // Left = next area, right = previous, from any page of an
                 // area; each area opens on its first page.
-                static const int first_page[3] = {${ui_phase_standby}, ${ui_phase_now_playing},
-                                                  ${ui_phase_pulldown}};
+                // The Music area opens on Now Playing while the room plays, else
+                // on Controls.
+                const int first_page[3] = {${ui_phase_standby},
+                                           ${music_active} ? ${ui_phase_now_playing} : ${ui_phase_player_controls},
+                                           ${ui_phase_pulldown}};
                 const int a = p == ${ui_phase_standby} ? 0 : (p == ${ui_phase_pulldown} ? 2 : 1);
                 id(nav_go)->execute(first_page[(a + (dx < 0 ? 1 : 2)) % 3]);
               } else if (dy > 0 && id(touch_start_y) <= 45 &&
                          (p == ${ui_phase_standby} || p == ${ui_phase_now_playing} ||
-                          (p == ${ui_phase_pulldown} &&
-                           id(pulldown_menu_index) == ((id(pulldown_page_mask) & 2) ? 1 : ((id(pulldown_page_mask) & 4) ? 2 : 0))))) {
+                          (p == ${ui_phase_pulldown} && id(pulldown_at_top)))) {
                 // Down from the top edge (top 45 px) on Clock, Now Playing or
-                // the first Lights page: the Assistant page.
+                // the Lights list scrolled to its top: the Assistant page.
                 id(assistant_open)->execute();
               } else if (dy < 0) {
-                // Up: Now Playing / Controls -> Playlists; Lights -> next page.
+                // Up: Now Playing / Controls -> Playlists. On Lights the list
+                // scrolls itself.
                 if (p == ${ui_phase_now_playing} || p == ${ui_phase_player_controls}) {
                   id(nav_go)->execute(${ui_phase_playlist_menu});
-                } else if (p == ${ui_phase_pulldown}) {
-                  id(pulldown_step_page)->execute(1);
                 }
               } else {
-                // Down: Controls / Playlists -> Now Playing; Lights -> previous page.
-                // A scrolled Playlists list scrolls back up first.
-                if (p == ${ui_phase_player_controls} ||
-                    (p == ${ui_phase_playlist_menu} && id(playlist_at_top))) {
-                  id(nav_go)->execute(${ui_phase_now_playing});
-                } else if (p == ${ui_phase_pulldown}) {
-                  id(pulldown_step_page)->execute(-1);
+                // Down: Controls -> Now Playing while the room plays (else stays);
+                // Playlists -> Now Playing while playing, else Controls. A scrolled Playlists list scrolls back up first;
+                // the Lights list just scrolls.
+                if (p == ${ui_phase_player_controls}) {
+                  if (${music_active}) id(nav_go)->execute(${ui_phase_now_playing});
+                } else if (p == ${ui_phase_playlist_menu} && id(playlist_at_top)) {
+                  id(nav_go)->execute(${music_active} ? ${ui_phase_now_playing} : ${ui_phase_player_controls});
                 }
               }
               return;
@@ -1258,16 +1271,16 @@ touchscreen:
               id(nav_go)->execute(${ui_phase_player_controls});
             } else if (id(ui_phase) == ${ui_phase_playlist_menu}) {
               // A tap on a playlist button is the button's (it starts the
-              // playlist and stays); LVGL also gets it, so skip it here.
+              // playlist and opens Now Playing); LVGL also gets it, so skip it here.
               lv_obj_t *btns[6] = {id(playlist_1_button), id(playlist_2_button), id(playlist_3_button),
                                    id(playlist_4_button), id(playlist_5_button), id(playlist_6_button)};
               const lv_point_t p0 = {(int32_t) id(touch_start_x), (int32_t) id(touch_start_y)};
               const lv_point_t p1 = {(int32_t) id(touch_last_x), (int32_t) id(touch_last_y)};
               for (auto *b : btns) {
-                if (lv_obj_has_flag(b, LV_OBJ_FLAG_HIDDEN)) continue;
+                if (lv_obj_is_hidden(b)) continue;
                 if (lv_obj_hit_test(b, &p0) || lv_obj_hit_test(b, &p1)) return;
               }
-              id(nav_go)->execute(${ui_phase_now_playing});
+              id(nav_go)->execute(${music_active} ? ${ui_phase_now_playing} : ${ui_phase_player_controls});
             }
 
 display:
@@ -1381,8 +1394,8 @@ switch:
       - script.execute: load_standby_background
     on_turn_off:
       - lambda: |-
-          lv_obj_add_flag(id(standby_background_widget), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(pulldown_background_widget), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(standby_background_widget), true);
+          lv_obj_set_hidden(id(pulldown_background_widget), true);
       - online_image.release: standby_background_image
 
   - platform: gpio
@@ -1618,6 +1631,8 @@ text:
     restore_value: true
     initial_value: ""
     mode: text
+    on_value:
+      - script.execute: refresh_playlist_layout
   - platform: template
     id: playlist_2_name
     name: Playlist 2 name
@@ -1636,6 +1651,8 @@ text:
     restore_value: true
     initial_value: ""
     mode: text
+    on_value:
+      - script.execute: refresh_playlist_layout
   - platform: template
     id: playlist_3_name
     name: Playlist 3 name
@@ -1654,6 +1671,8 @@ text:
     restore_value: true
     initial_value: ""
     mode: text
+    on_value:
+      - script.execute: refresh_playlist_layout
   - platform: template
     id: playlist_4_name
     name: Playlist 4 name
@@ -1672,6 +1691,8 @@ text:
     restore_value: true
     initial_value: ""
     mode: text
+    on_value:
+      - script.execute: refresh_playlist_layout
   - platform: template
     id: playlist_5_name
     name: Playlist 5 name
@@ -1690,6 +1711,8 @@ text:
     restore_value: true
     initial_value: ""
     mode: text
+    on_value:
+      - script.execute: refresh_playlist_layout
   - platform: template
     id: playlist_6_name
     name: Playlist 6 name
@@ -1708,6 +1731,8 @@ text:
     restore_value: true
     initial_value: ""
     mode: text
+    on_value:
+      - script.execute: refresh_playlist_layout
   - platform: template
     id: pulldown1_label
     name: Pulldown button 1 label
@@ -2265,9 +2290,7 @@ text_sensor:
     attribute: media_title
     on_value:
       - component.update: now_playing_text
-      - lvgl.label.update:
-          id: now_playing_title_label
-          text: !lambda return x;
+      - lambda: 'scroll_text::set(id(now_playing_title_label), x);'
       - lambda: |-
           id(previous_album_name) = id(sendspin_album).get_state();
       - delay: 100ms
@@ -2292,9 +2315,7 @@ text_sensor:
           else:
             - lambda: |-
                 id(album_art_awaiting_swipe_art) = false;
-      - lvgl.label.update:
-          id: controls_title_label
-          text: !lambda return x;
+      - lambda: 'scroll_text::set(id(controls_title_label), x);'
 
   - platform: homeassistant
     id: sendspin_artist
@@ -2303,12 +2324,8 @@ text_sensor:
     attribute: media_artist
     on_value:
       - component.update: now_playing_text
-      - lvgl.label.update:
-          id: now_playing_artist_label
-          text: !lambda return x;
-      - lvgl.label.update:
-          id: controls_artist_label
-          text: !lambda return x;
+      - lambda: 'scroll_text::set(id(now_playing_artist_label), scroll_text::artist(x));'
+      - lambda: 'scroll_text::set(id(controls_artist_label), scroll_text::artist(x));'
 
   - platform: homeassistant
     id: sendspin_album
@@ -2317,9 +2334,7 @@ text_sensor:
     attribute: media_album_name
     on_value:
       - component.update: now_playing_text
-      - lvgl.label.update:
-          id: controls_album_label
-          text: !lambda return x;
+      - lambda: 'scroll_text::set(id(controls_album_label), x);'
 
   # The room player's track id from an HA template sensor; "none" when there
   # is no track. HA sends nothing when an attribute goes away, so this is
@@ -2361,7 +2376,11 @@ text_sensor:
           condition:
             lambda: 'return x == "playing" && !id(room_playing);'
           then:
-            - lambda: 'id(room_playing) = true;'
+            - lambda: |-
+                id(room_playing) = true;
+                id(music_grace_until) = 0;
+            # Music starting with Controls up: Controls goes away 3 s later.
+            - script.execute: controls_timeout
             # Music starting brightens a dimmed or dark screen on any page,
             # and stops the dim chain.
             - script.execute: standby_screen_activity
@@ -2390,6 +2409,13 @@ text_sensor:
                   - script.execute: home_timeout
                   # The normal dim on the Clock resumes.
                   - script.execute: standby_screen_activity
+      # Not playing (any state but "playing", also idle -> off): Now Playing
+      # gives way to Controls after 3 s (np_idle_check re-checks then).
+      - if:
+          condition:
+            lambda: 'return x != "playing" && id(ui_phase) == ${ui_phase_now_playing};'
+          then:
+            - script.execute: np_idle_check
       - script.execute: refresh_now_playing_progress_bar
 
   # When HA last set media_position (UTC text); see room_progress_anchor.
@@ -2467,7 +2493,7 @@ text_sensor:
                 text: !lambda return x;
             - lambda: |-
                 if (!id(clock_12h_format).state) {
-                  lv_obj_add_flag(id(clock_ampm_label), LV_OBJ_FLAG_HIDDEN);
+                  lv_obj_set_hidden(id(clock_ampm_label), true);
                   return;
                 }
                 auto t = id(homeassistant_time).now();
@@ -2479,7 +2505,7 @@ text_sensor:
                 int32_t label_cx = (clock_area.x1 + clock_area.x2) / 2;
                 int32_t label_bottom = clock_area.y2;
                 lv_obj_set_pos(id(clock_ampm_label), label_cx + txt_size.x / 2 + 6, label_bottom - 30);
-                lv_obj_clear_flag(id(clock_ampm_label), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(clock_ampm_label), false);
 
   - platform: template
     id: clock_date
@@ -2715,7 +2741,7 @@ font:
       - "\U000F0156"  # close (the timer screen's cancel X)
       - "\U000F0849"  # account-group (GROUP picker icon)
       - "\U000F0CB8"  # playlist-music (Playlists header)
-      - "\U000F03D8"  # palette (Scenes header)
+      - "\U000F0335"  # lightbulb (Lights header)
 
   - file: https://raw.githubusercontent.com/RealDeco/sendspin-guition/main/fonts/materialdesignicons-webfont.ttf
     id: font_mdi_volume
@@ -2750,7 +2776,17 @@ font:
     id: font_ui_small
     bpp: 4
     size: 14
-    glyphs: " %/:0123456789AMOPfn"
+    glyphs: " %/:0123456789AMOPfnScse"
+
+  # Lights list: brightness / Off on the right of a row.
+  - file:
+      type: gfonts
+      family: Figtree
+      weight: 500
+    id: font_ui_pct
+    bpp: 4
+    size: 14
+    glyphs: " %0123456789Ofn"
 
   # Clock face
   - file:
@@ -2784,7 +2820,7 @@ font:
   - file: https://raw.githubusercontent.com/RealDeco/sendspin-guition/main/fonts/materialdesignicons-webfont.ttf
     id: font_mdi_tile
     bpp: 4
-    size: 32
+    size: 24
     glyphs:
       - "\U000F0335"
       - "\U000F0336"
@@ -2821,8 +2857,8 @@ script:
             lv_obj_set_style_bg_opa(id(pairing_overlay), 235, 0);
             lv_obj_set_style_border_width(id(pairing_overlay), 2, 0);
             lv_obj_set_style_radius(id(pairing_overlay), 24, 0);
-            lv_obj_clear_flag(id(pairing_overlay), LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_clear_flag(id(pairing_overlay), LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_clickable(id(pairing_overlay), false);
+            lv_obj_set_scrollable(id(pairing_overlay), false);
 
             lv_obj_t *title = lv_label_create(id(pairing_overlay));
             lv_label_set_text(title, "Sendspin pairing");
@@ -2844,14 +2880,14 @@ script:
           lv_label_set_text(id(pairing_code_label), shown.c_str());
           lv_obj_align(id(pairing_code_label), LV_ALIGN_BOTTOM_MID, 0, -14);
           lv_obj_set_style_opa(id(pairing_overlay), LV_OPA_COVER, 0);
-          lv_obj_clear_flag(id(pairing_overlay), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(pairing_overlay), false);
           lv_obj_move_foreground(id(pairing_overlay));
 
   - id: hide_pairing_code
     mode: restart
     then:
       - lambda: |-
-          if (id(pairing_overlay) == nullptr || lv_obj_has_flag(id(pairing_overlay), LV_OBJ_FLAG_HIDDEN)) return;
+          if (id(pairing_overlay) == nullptr || lv_obj_is_hidden(id(pairing_overlay))) return;
           lv_anim_del(id(pairing_overlay), nullptr);
           lv_anim_t fade;
           lv_anim_init(&fade);
@@ -2865,7 +2901,7 @@ script:
       - delay: 280ms
       - lambda: |-
           if (id(pairing_overlay) != nullptr) {
-            lv_obj_add_flag(id(pairing_overlay), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(pairing_overlay), true);
           }
 
   - id: haptic_click
@@ -3061,10 +3097,10 @@ script:
             lv_label_set_text(id(va_icon), icon);
             lv_obj_set_style_text_color(id(va_icon), lv_color_hex(col), 0);
             const bool listening = phase == ${va_phase_waiting_for_command} || phase == ${va_phase_listening};
-            if (listening) lv_obj_clear_flag(id(va_caption), LV_OBJ_FLAG_HIDDEN);
-            else lv_obj_add_flag(id(va_caption), LV_OBJ_FLAG_HIDDEN);
-            if (phase == ${va_phase_timer_ringing}) lv_obj_clear_flag(id(va_stop_pill), LV_OBJ_FLAG_HIDDEN);
-            else lv_obj_add_flag(id(va_stop_pill), LV_OBJ_FLAG_HIDDEN);
+            if (listening) lv_obj_set_hidden(id(va_caption), false);
+            else lv_obj_set_hidden(id(va_caption), true);
+            if (phase == ${va_phase_timer_ringing}) lv_obj_set_hidden(id(va_stop_pill), false);
+            else lv_obj_set_hidden(id(va_stop_pill), true);
           }
       - if:
           condition:
@@ -3094,8 +3130,8 @@ script:
           then:
             - lambda: |-
                 lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_waiting_image2) : id(va_waiting_image1));
-                lv_obj_add_flag(id(va_status_block), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(va_phase_image_widget), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_status_block), true);
+                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - if:
                 condition:
                   lambda: return id(manual_va_slide_up);
@@ -3113,8 +3149,8 @@ script:
           then:
             - lambda: |-
                 lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_listening_image2) : id(va_listening_image1));
-                lv_obj_add_flag(id(va_status_block), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(va_phase_image_widget), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_status_block), true);
+                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - lvgl.page.show: va_page
       - if:
           condition:
@@ -3122,8 +3158,8 @@ script:
           then:
             - lambda: |-
                 lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_thinking_image2) : id(va_thinking_image1));
-                lv_obj_add_flag(id(va_status_block), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(va_phase_image_widget), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_status_block), true);
+                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - lvgl.page.show: va_page
       - if:
           condition:
@@ -3131,8 +3167,8 @@ script:
           then:
             - lambda: |-
                 lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_replying_image2) : id(va_replying_image1));
-                lv_obj_add_flag(id(va_status_block), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(va_phase_image_widget), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_status_block), true);
+                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - lvgl.page.show: va_page
       - if:
           condition:
@@ -3140,10 +3176,10 @@ script:
           then:
             - lambda: |-
                 lv_label_set_text(id(va_status_title), "Error");
-                lv_obj_clear_flag(id(va_status_subtitle), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_status_subtitle), false);
                 lv_label_set_text(id(va_status_subtitle), "Something went wrong");
-                lv_obj_add_flag(id(va_phase_image_widget), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(va_status_block), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_phase_image_widget), true);
+                lv_obj_set_hidden(id(va_status_block), false);
             - lvgl.page.show: va_page
       - if:
           condition:
@@ -3151,9 +3187,9 @@ script:
           then:
             - lambda: |-
                 lv_label_set_text(id(va_status_title), "Timer finished");
-                lv_obj_add_flag(id(va_status_subtitle), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(id(va_phase_image_widget), LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(id(va_status_block), LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(id(va_status_subtitle), true);
+                lv_obj_set_hidden(id(va_phase_image_widget), true);
+                lv_obj_set_hidden(id(va_status_block), false);
             - lvgl.page.show: va_page
       - if:
           condition:
@@ -3488,12 +3524,12 @@ script:
     then:
       - lambda: |-
           id(clock_style_mode) = style_mode;
-          lv_obj_clear_flag(id(clock_label), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_clear_flag(id(idle_center_block), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(clock_label), false);
+          lv_obj_set_hidden(id(idle_center_block), false);
           if (id(clock_show_date).state) {
-            lv_obj_clear_flag(id(date_label), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(date_label), false);
           } else {
-            lv_obj_add_flag(id(date_label), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(date_label), true);
           }
       - component.update: clock_hms
       - component.update: clock_date
@@ -3584,6 +3620,56 @@ script:
                       id: nav_go
                       target: !lambda 'return (id(room_playing) || id(room_state).state == "playing") ? ${ui_phase_now_playing} : ${ui_phase_standby};'
 
+  # Controls while music plays goes back to Now Playing after controls_timeout_ms
+  # without a touch or knob turn (RealDeco's player_controls_timeout). Restarted by nav_go (entering Controls), touch end, knob turns,
+  # Controls button presses/holds and when the room starts playing. A finger
+  # down (seek hold), the volume overlay, the GROUP picker or a voice call
+  # postpone it: it waits for them to end, then another full period.
+  # Nothing playing: Controls stays (home_timeout takes it to the Clock).
+  - id: controls_timeout
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: 'return id(ui_phase) != ${ui_phase_player_controls};'
+          then:
+            - script.stop: controls_timeout
+      - delay: ${controls_timeout_ms}ms
+      - while:
+          condition:
+            lambda: 'return id(touch_active) || id(volume_slider_open) || id(group_picker_open) || id(va_phase) != ${va_phase_idle};'
+          then:
+            - wait_until:
+                condition:
+                  lambda: 'return !(id(touch_active) || id(volume_slider_open) || id(group_picker_open) || id(va_phase) != ${va_phase_idle});'
+            - delay: ${controls_timeout_ms}ms
+      - if:
+          condition:
+            lambda: 'return id(ui_phase) == ${ui_phase_player_controls} && (${music_active});'
+          then:
+            - script.execute:
+                id: nav_go
+                target: ${ui_phase_now_playing}
+
+  # Now Playing while nothing plays shows Controls instead:
+  # after 3 s (a track change may drop "playing" for a moment) and after any
+  # playlist-start grace, if the room still does not play. Restarted by every
+  # call; started when the room stops and when Now Playing is entered.
+  - id: np_idle_check
+    mode: restart
+    then:
+      - delay: 3s
+      - delay: !lambda |-
+          const int32_t left = id(music_grace_until) == 0 ? 0 : (int32_t) (id(music_grace_until) - millis());
+          return left > 0 ? (uint32_t) left : 0;
+      - if:
+          condition:
+            lambda: 'return id(ui_phase) == ${ui_phase_now_playing} && !(${music_active});'
+          then:
+            - script.execute:
+                id: nav_go
+                target: ${ui_phase_player_controls}
+
   # Carousel: every swipe and automatic page change goes
   # through here, so the area dots follow. Nothing moves before boot is done.
   - id: nav_go
@@ -3607,31 +3693,39 @@ script:
                 const int from = area(id(ui_phase));
                 if (target == ${ui_phase_pulldown}) {
                   // Lights never show the album art behind the tiles.
-                  lv_obj_clear_flag(id(pulldown_background_widget), LV_OBJ_FLAG_HIDDEN);
-                  lv_obj_add_flag(id(pulldown_album_art_widget), LV_OBJ_FLAG_HIDDEN);
-                  lv_obj_add_flag(id(pulldown_album_art_dim), LV_OBJ_FLAG_HIDDEN);
+                  lv_obj_set_hidden(id(pulldown_background_widget), false);
+                  lv_obj_set_hidden(id(pulldown_album_art_widget), true);
+                  lv_obj_set_hidden(id(pulldown_album_art_dim), true);
                 } else if (target == ${ui_phase_pullup}) {
                   // Assistant: plain black, no album art.
-                  lv_obj_clear_flag(id(pullup_background_widget), LV_OBJ_FLAG_HIDDEN);
-                  lv_obj_add_flag(id(pullup_album_art_widget), LV_OBJ_FLAG_HIDDEN);
-                  lv_obj_add_flag(id(pullup_album_art_dim), LV_OBJ_FLAG_HIDDEN);
+                  lv_obj_set_hidden(id(pullup_background_widget), false);
+                  lv_obj_set_hidden(id(pullup_album_art_widget), true);
+                  lv_obj_set_hidden(id(pullup_album_art_dim), true);
                 }
                 const int to = area(target);
                 if (from >= 0 && to >= 0 && from != to) id(nav_dots_show)->execute(to);
-            # Lights always opens on its first page.
+            # Lights always opens at the top of its list.
             - if:
                 condition:
                   lambda: 'return target == ${ui_phase_pulldown};'
                 then:
                   - script.execute: pulldown_layout
-                  - script.execute:
-                      id: pulldown_show_page
-                      page_index: !lambda |-
-                        const int m = id(pulldown_page_mask);
-                        return (m & 2) ? 1 : ((m & 4) ? 2 : 0);
             - script.execute:
                 id: set_ui_phase
                 phase: !lambda 'return target;'
+            - if:
+                condition:
+                  lambda: 'return target == ${ui_phase_now_playing};'
+                then:
+                  - script.execute: np_idle_check
+            # Controls: start the 3 s timer (music playing); any other page stops it.
+            - if:
+                condition:
+                  lambda: 'return target == ${ui_phase_player_controls};'
+                then:
+                  - script.execute: controls_timeout
+                else:
+                  - script.stop: controls_timeout
 
   # Area dots: shown for 1.5 s after each area change, then hidden.
   - id: nav_dots_show
@@ -3643,35 +3737,27 @@ script:
           lv_obj_t *dots[3] = {id(nav_dot0), id(nav_dot1), id(nav_dot2)};
           for (int k = 0; k < 3; k++)
             lv_obj_set_style_bg_opa(dots[k], k == area ? LV_OPA_COVER : LV_OPA_30, 0);
-          lv_obj_clear_flag(id(nav_dots), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(nav_dots), false);
       - delay: 1500ms
       - lvgl.widget.hide: nav_dots
 
   # Assistant page: opened by a swipe down from the top
-  # edge of Clock, Now Playing or the first Lights page; remembers where from.
+  # edge of Clock, Now Playing or the Lights list scrolled to its top; remembers where from.
   - id: assistant_open
     then:
       - lambda: |-
           id(pullup_origin_phase) = id(ui_phase);
-          id(pullup_origin_page) = id(pulldown_menu_index);
       - script.execute:
           id: nav_go
           target: ${ui_phase_pullup}
 
   # Back to the screen the Assistant page was opened from (swipe up, home
-  # timeout, end of a voice call), on the same Lights page.
+  # timeout, end of a voice call).
   - id: assistant_close
     then:
       - script.execute:
           id: nav_go
           target: !lambda 'return id(pullup_origin_phase);'
-      - if:
-          condition:
-            lambda: 'return id(pullup_origin_phase) == ${ui_phase_pulldown};'
-          then:
-            - script.execute:
-                id: pulldown_show_page
-                page_index: !lambda 'return id(pullup_origin_page);'
 
   # Automatic exit from the Assistant page (home timeout, voice call end):
   # back to where it was opened, but Now Playing instead of the Clock while
@@ -3689,24 +3775,6 @@ script:
                 target: ${ui_phase_now_playing}
           else:
             - script.execute: assistant_close
-
-  # Lights pages up/down: lights, more lights, scenes; no wrap.
-  - id: pulldown_step_page
-    parameters:
-      step: int
-    then:
-      - lambda: |-
-          static const int order[3] = {1, 2, 0};
-          int pos = -1;
-          for (int k = 0; k < 3; k++)
-            if (order[k] == id(pulldown_menu_index)) pos = k;
-          if (pos < 0) return;
-          for (int k = pos + step; k >= 0 && k < 3; k += step) {
-            if (id(pulldown_page_mask) & (1 << order[k])) {
-              id(pulldown_show_page)->execute(order[k]);
-              return;
-            }
-          }
 
   - id: refresh_playlist_labels
     mode: restart
@@ -3729,6 +3797,38 @@ script:
       - lvgl.label.update:
           id: playlist_6_label
           text: !lambda return id(playlist_6_name).state;
+
+  # Playlists list: a slot with no URI is hidden and the rest pack together
+  # from screen y 146, 50 px apart (same packing as the Scenes list). Pad-bottom only when more than 4 rows so <= 4 rows don't scroll.
+  - id: refresh_playlist_layout
+    mode: restart
+    then:
+      - lambda: |-
+          // Restored URIs publish during setup, possibly before LVGL has made
+          // the widgets; boot (on_boot) runs this again once they exist.
+          if (id(playlist_list) == nullptr || id(playlist_6_button) == nullptr) return;
+          lv_obj_t *btns[6] = {id(playlist_1_button), id(playlist_2_button), id(playlist_3_button),
+                               id(playlist_4_button), id(playlist_5_button), id(playlist_6_button)};
+          const std::string uris[6] = {id(playlist_1_uri).state, id(playlist_2_uri).state,
+                                       id(playlist_3_uri).state, id(playlist_4_uri).state,
+                                       id(playlist_5_uri).state, id(playlist_6_uri).state};
+          int np = 0;
+          for (int k = 0; k < 6; k++) {
+            std::string u = uris[k];
+            size_t a = u.find_first_not_of(" \t\r\n");
+            size_t b = u.find_last_not_of(" \t\r\n");
+            u = (a == std::string::npos) ? std::string() : u.substr(a, b - a + 1);
+            if (u.empty() || u == "unknown" || u == "unavailable") {
+              lv_obj_set_hidden(btns[k], true);
+            } else {
+              lv_obj_set_hidden(btns[k], false);
+              lv_obj_align(btns[k], LV_ALIGN_CENTER, 0, -34 + 50 * np);
+              np++;
+            }
+          }
+          lv_obj_t *list = id(playlist_list);
+          lv_obj_set_style_pad_bottom(list, np > 4 ? 60 : 0, 0);
+          lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
 
   - id: refresh_pulldown_labels
     mode: restart
@@ -3774,23 +3874,28 @@ script:
           id: scene4_button_label
           text: !lambda return id(scene4_label).state;
 
-  # Tile look (ours): off = dark tile, grey outline bulb, "Off"; on = amber
-  # tile, dark text, filled bulb, brightness %.
+  # Light rows: on = amber pill, no
+  # border, filled bulb, name and brightness in ink; off = surface pill with a
+  # 2 px border, outline bulb in grey, name in white, 'Off' in grey.
   - id: refresh_pulldown_states
     then:
       - lambda: |-
+          // States publish during setup, possibly before LVGL has the widgets.
+          if (id(pulldown_list) == nullptr || id(pulldown8_pct) == nullptr) return;
           auto apply = [&](lv_obj_t *btn, lv_obj_t *icon, lv_obj_t *name, lv_obj_t *pct_lbl,
                            bool on, float bri) {
+            if (btn == nullptr || icon == nullptr || name == nullptr || pct_lbl == nullptr) return;
             lv_obj_set_style_bg_color(btn, lv_color_hex(on ? theme::LIGHTS : theme::SURFACE), 0);
-            // Pressed: the on tile darkens its amber, the off tile takes the
+            // Pressed: the on row darkens its amber, the off row takes the
             // pressed fill (design language).
             lv_obj_set_style_bg_color(btn, on ? lv_color_darken(lv_color_hex(theme::LIGHTS), LV_OPA_20)
                                               : lv_color_hex(theme::PRESSED), LV_STATE_PRESSED);
-            lv_obj_set_style_border_color(btn, lv_color_hex(on ? 0xFFE08A : 0x232A35), 0);
+            lv_obj_set_style_border_width(btn, on ? 0 : 2, 0);
+            lv_obj_set_style_border_color(btn, lv_color_hex(theme::BORDER), 0);
             lv_label_set_text(icon, on ? "\xF3\xB0\x8C\xB5" : "\xF3\xB0\x8C\xB6");
-            lv_obj_set_style_text_color(icon, lv_color_hex(on ? 0x2A1F00 : theme::TEXT2), 0);
-            lv_obj_set_style_text_color(name, lv_color_hex(on ? 0x2A1F00 : theme::TEXT), 0);
-            lv_obj_set_style_text_color(pct_lbl, lv_color_hex(on ? 0x5A4400 : theme::TEXT3), 0);
+            lv_obj_set_style_text_color(icon, lv_color_hex(on ? theme::INK : theme::TEXT2), 0);
+            lv_obj_set_style_text_color(name, lv_color_hex(on ? theme::INK : theme::TEXT), 0);
+            lv_obj_set_style_text_color(pct_lbl, lv_color_hex(on ? theme::INK : theme::TEXT2), 0);
             if (on && !std::isnan(bri) && bri > 0) {
               int pct = std::max(1, std::min(100, (int) std::round(bri / 255.0f * 100.0f)));
               lv_label_set_text_fmt(pct_lbl, "%d%%", pct);
@@ -3807,108 +3912,64 @@ script:
           apply(id(pulldown7_button), id(pulldown7_icon), id(pulldown7_button_label), id(pulldown7_pct), id(pulldown7_state).state, id(pulldown7_brightness).state);
           apply(id(pulldown8_button), id(pulldown8_icon), id(pulldown8_button_label), id(pulldown8_pct), id(pulldown8_state).state, id(pulldown8_brightness).state);
 
-  # Which slots are in use, from the substitutions (fixed at build time).
+  # Which slots are in use, from the substitutions (fixed at build time):
+  # unused ones are hidden and the rest pack from screen y 146, 50 px apart;
+  # the 'Scenes' label follows the last light and is hidden with no scenes.
   - id: pulldown_layout
     then:
       - lambda: |-
+          if (id(pulldown_list) == nullptr || id(pulldown8_button) == nullptr ||
+              id(scene4_button) == nullptr || id(pulldown_scenes_section_label) == nullptr) return;
           static const char *lights[8] = {"${pulldown1_entity}", "${pulldown2_entity}",
             "${pulldown3_entity}", "${pulldown4_entity}", "${pulldown5_entity}",
             "${pulldown6_entity}", "${pulldown7_entity}", "${pulldown8_entity}"};
           static const char *scenes[4] = {"${scene1_entity}", "${scene2_entity}",
             "${scene3_entity}", "${scene4_entity}"};
-          lv_obj_t *tiles[8] = {id(pulldown1_button), id(pulldown2_button), id(pulldown3_button),
+          lv_obj_t *rows[8] = {id(pulldown1_button), id(pulldown2_button), id(pulldown3_button),
             id(pulldown4_button), id(pulldown5_button), id(pulldown6_button),
             id(pulldown7_button), id(pulldown8_button)};
           lv_obj_t *scene_btns[4] = {id(scene1_button), id(scene2_button), id(scene3_button),
             id(scene4_button)};
-          // Lay out one page of up to 4 tiles, centred: 1 big tile, 2 side by
-          // side, 3-4 in a 2x2 grid.
-          auto lay = [&](int first) -> int {
-            int used[4]; int n = 0;
-            for (int k = 0; k < 4; k++) {
-              if (std::string(lights[first + k]) == "light.unused") {
-                lv_obj_add_flag(tiles[first + k], LV_OBJ_FLAG_HIDDEN);
-              } else {
-                lv_obj_clear_flag(tiles[first + k], LV_OBJ_FLAG_HIDDEN);
-                used[n++] = first + k;
-              }
+          // Row centres are relative to the list centre (screen y - 180).
+          int y = -34;
+          int last = -34 - 50;
+          for (int k = 0; k < 8; k++) {
+            if (std::string(lights[k]) == "light.unused") {
+              lv_obj_set_hidden(rows[k], true);
+            } else {
+              lv_obj_set_hidden(rows[k], false);
+              lv_obj_align(rows[k], LV_ALIGN_CENTER, 0, y);
+              last = y;
+              y += 50;
             }
-            for (int k = 0; k < n; k++) {
-              lv_obj_t *t = tiles[used[k]];
-              if (n == 1) {
-                lv_obj_set_size(t, 160, 160);
-                lv_obj_align(t, LV_ALIGN_CENTER, 0, 0);
-              } else if (n == 2) {
-                lv_obj_set_size(t, 120, 120);
-                lv_obj_align(t, LV_ALIGN_CENTER, k == 0 ? -66 : 66, 0);
-              } else {
-                lv_obj_set_size(t, 112, 112);
-                lv_obj_align(t, LV_ALIGN_CENTER, (k % 2) ? 62 : -62, (k / 2) ? 62 : -62);
-              }
-            }
-            return n;
-          };
-          int n1 = lay(0), n2 = lay(4);
-          // Scenes: the used ones as list pills from screen y 146, 50 px apart.
+          }
           int ns = 0;
+          for (int k = 0; k < 4; k++)
+            if (std::string(scenes[k]) != "scene.unused") ns++;
+          lv_obj_t *sec = id(pulldown_scenes_section_label);
+          if (ns == 0) {
+            lv_obj_set_hidden(sec, true);
+          } else {
+            // Label 42 px below the last light row, scenes 38 px below it.
+            const int ly = (last < -34) ? -34 : last + 42;
+            lv_obj_set_hidden(sec, false);
+            lv_obj_align(sec, LV_ALIGN_CENTER, 0, ly);
+            y = ly + 38;
+          }
           for (int k = 0; k < 4; k++) {
             if (std::string(scenes[k]) == "scene.unused") {
-              lv_obj_add_flag(scene_btns[k], LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_hidden(scene_btns[k], true);
             } else {
-              lv_obj_clear_flag(scene_btns[k], LV_OBJ_FLAG_HIDDEN);
-              lv_obj_align(scene_btns[k], LV_ALIGN_CENTER, 0, -34 + 50 * ns);
-              ns++;
+              lv_obj_set_hidden(scene_btns[k], false);
+              lv_obj_align(scene_btns[k], LV_ALIGN_CENTER, 0, y);
+              last = y;
+              y += 50;
             }
           }
-          id(pulldown_page_mask) = (ns ? 1 : 0) | (n1 ? 2 : 0) | (n2 ? 4 : 0);
-          int pages = (ns ? 1 : 0) + (n1 ? 1 : 0) + (n2 ? 1 : 0);
-          // Dots only when there is more than one page: a column at the right
-          // edge in page order (lights, more lights, scenes), centred on y 0.
-          lv_obj_t *dots[3] = {id(pulldown_dot1), id(pulldown_dot2), id(pulldown_dot3)};
-          static const int order[3] = {1, 2, 0};
-          int row = 0;
-          for (int r = 0; r < 3; r++) {
-            const int k = order[r];
-            bool show = pages > 1 && (id(pulldown_page_mask) & (1 << k));
-            if (show) {
-              lv_obj_align(dots[k], LV_ALIGN_CENTER, 163, (row * 2 - (pages - 1)) * 9);
-              lv_obj_clear_flag(dots[k], LV_OBJ_FLAG_HIDDEN);
-              row++;
-            } else {
-              lv_obj_add_flag(dots[k], LV_OBJ_FLAG_HIDDEN);
-            }
-          }
-          // Start on a page that has something on it.
-          if (!(id(pulldown_page_mask) & (1 << id(pulldown_menu_index)))) {
-            int start = n1 ? 1 : (n2 ? 2 : 0);
-            id(pulldown_menu_index) = -1;
-            id(pulldown_show_page)->execute(start);
-          }
-
-  - id: pulldown_show_page
-    parameters:
-      page_index: int
-    then:
-      - lambda: |-
-          if (id(pulldown_menu_index) == page_index) return;
-          id(pulldown_menu_index) = page_index;
-          if (page_index == 0) {
-            lv_obj_add_flag(id(pulldown_lights_group), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(id(pulldown_scenes_group), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(pulldown_lights_group2), LV_OBJ_FLAG_HIDDEN);
-          } else if (page_index == 1) {
-            lv_obj_clear_flag(id(pulldown_lights_group), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(pulldown_scenes_group), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(pulldown_lights_group2), LV_OBJ_FLAG_HIDDEN);
-          } else {
-            lv_obj_add_flag(id(pulldown_lights_group), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(pulldown_scenes_group), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(id(pulldown_lights_group2), LV_OBJ_FLAG_HIDDEN);
-          }
-          lv_obj_set_style_bg_opa(id(pulldown_dot1), page_index == 0 ? LV_OPA_COVER : LV_OPA_30, 0);
-          lv_obj_set_style_bg_opa(id(pulldown_dot2), page_index == 1 ? LV_OPA_COVER : LV_OPA_30, 0);
-          lv_obj_set_style_bg_opa(id(pulldown_dot3), page_index == 2 ? LV_OPA_COVER : LV_OPA_30, 0);
-      - script.execute: home_timeout
+          // Scrolls only when the last row would reach the bottom of the round screen.
+          lv_obj_t *list = id(pulldown_list);
+          lv_obj_set_style_pad_bottom(list, last + 180 + 21 > 320 ? 60 : 0, 0);
+          lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
 
   - id: open_brightness_slider
     mode: restart
@@ -3919,7 +3980,7 @@ script:
       - script.stop: close_brightness_slider
       - lambda: |-
           bool was_open = id(brightness_slider_light_index) != 0 &&
-                          !lv_obj_has_flag(id(pulldown_brightness_overlay), LV_OBJ_FLAG_HIDDEN);
+                          !lv_obj_is_hidden(id(pulldown_brightness_overlay));
           id(brightness_slider_light_index) = light_index;
           lv_obj_t *src_label = id(pulldown8_button_label);
           bool is_on = id(pulldown8_state).state;
@@ -3948,7 +4009,7 @@ script:
           id(brightness_overlay_show)->execute(pct);
           if (!was_open) {
             lv_obj_set_style_opa(id(pulldown_brightness_overlay), LV_OPA_TRANSP, 0);
-            lv_obj_clear_flag(id(pulldown_brightness_overlay), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(pulldown_brightness_overlay), false);
             lv_obj_fade_in(id(pulldown_brightness_overlay), 150, 0);
           }
       - script.execute: home_timeout
@@ -4024,7 +4085,7 @@ script:
       - delay: 260ms
       - lambda: |-
           if (id(brightness_slider_light_index) == 0) {
-            lv_obj_add_flag(id(pulldown_brightness_overlay), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(pulldown_brightness_overlay), true);
             lv_obj_set_style_opa(id(pulldown_brightness_overlay), LV_OPA_COVER, 0);
           }
 
@@ -4094,14 +4155,14 @@ script:
       - script.stop: close_volume_slider
       - lambda: |-
           bool was_open = id(volume_slider_open) &&
-                          !lv_obj_has_flag(id(player_volume_overlay), LV_OBJ_FLAG_HIDDEN);
+                          !lv_obj_is_hidden(id(player_volume_overlay));
           id(volume_slider_open) = true;
           lv_obj_set_parent(id(player_volume_overlay), lv_layer_top());
           id(refresh_volume_overlay)->execute();
           if (!was_open) {
             // Fade in over 150 ms (lv_obj_fade_in animates the main-part opa).
             lv_obj_set_style_opa(id(player_volume_overlay), LV_OPA_TRANSP, 0);
-            lv_obj_clear_flag(id(player_volume_overlay), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(player_volume_overlay), false);
             lv_obj_fade_in(id(player_volume_overlay), 150, 0);
           }
       - script.execute: home_timeout
@@ -4199,15 +4260,15 @@ script:
   - id: volume_picker_open
     then:
       - lambda: |-
-          lv_obj_clear_flag(id(player_volume_alt_btn), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_clear_flag(id(player_volume_alt2_btn), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(player_volume_value_row), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(player_volume_alt_btn), false);
+          lv_obj_set_hidden(id(player_volume_alt2_btn), false);
+          lv_obj_set_hidden(id(player_volume_value_row), true);
   - id: volume_picker_close
     then:
       - lambda: |-
-          lv_obj_add_flag(id(player_volume_alt_btn), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(player_volume_alt2_btn), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_clear_flag(id(player_volume_value_row), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(player_volume_alt_btn), true);
+          lv_obj_set_hidden(id(player_volume_alt2_btn), true);
+          lv_obj_set_hidden(id(player_volume_value_row), false);
 
   # Speaker icon tap: toggle mute on the current target (player_controls_mute,
   # same as the controls-page mute button), then redraw once it has applied.
@@ -4230,7 +4291,7 @@ script:
       - delay: 260ms
       - lambda: |-
           if (!id(volume_slider_open)) {
-            lv_obj_add_flag(id(player_volume_overlay), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(player_volume_overlay), true);
             lv_obj_set_style_opa(id(player_volume_overlay), LV_OPA_COVER, 0);
             id(volume_picker_close)->execute();
             // Assistant lasts one volume screen: back to Speaker / Group
@@ -4291,6 +4352,15 @@ script:
                     return id(playlist_media_player_entity).state;
                   media_url: !lambda |-
                     return uri;
+            # Then open Now Playing. The room takes a moment
+            # to report "playing": for 10 s it counts as playing (music_active),
+            # so the knob does not bounce to Controls.
+            - lambda: |-
+                id(music_grace_until) = millis() + 10000;
+                if (id(music_grace_until) == 0) id(music_grace_until) = 1;
+            - script.execute:
+                id: nav_go
+                target: ${ui_phase_now_playing}
 
 
 
@@ -4386,6 +4456,7 @@ script:
   - id: player_controls_keep_open
     then:
       - script.execute: home_timeout
+      - script.execute: controls_timeout
 
   - id: player_controls_toggle
     then:
@@ -4413,8 +4484,8 @@ script:
           float dur = id(sendspin_track_duration).has_state() ? id(sendspin_track_duration).state : 0.0f;
           int p = id(controls_seek_target_ms) / 1000, d = (int) (dur / 1000.0f);
           lv_label_set_text_fmt(id(controls_seek_label), "%d:%02d / %d:%02d", p / 60, p % 60, d / 60, d % 60);
-          lv_obj_clear_flag(id(controls_seek_label), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(controls_artist_label), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(controls_seek_label), false);
+          lv_obj_set_hidden(id(controls_artist_label), true);
 
   - id: controls_seek_send
     then:
@@ -4616,8 +4687,8 @@ script:
           lv_img_set_zoom(incoming, LV_ZOOM_NONE);
           lv_obj_set_x(outgoing, 0);
           lv_obj_set_x(incoming, -direction * ${screenwidth});
-          lv_obj_clear_flag(outgoing, LV_OBJ_FLAG_HIDDEN);
-          lv_obj_clear_flag(incoming, LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(outgoing, false);
+          lv_obj_set_hidden(incoming, false);
 
           lv_anim_t current_slide;
           lv_anim_init(&current_slide);
@@ -4640,8 +4711,8 @@ script:
           lv_anim_start(&incoming_slide);
       - delay: 300ms
       - lambda: |-
-          lv_obj_add_flag(id(slide_outgoing_art), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(slide_incoming_art), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(slide_outgoing_art), true);
+          lv_obj_set_hidden(id(slide_incoming_art), true);
           lv_img_set_src(id(incoming_art), id(fallback_playing_image));
           lv_img_set_zoom(id(incoming_art), LV_ZOOM_NONE);
           id(album_art_slide_active) = false;
@@ -4666,8 +4737,8 @@ script:
           lv_obj_set_x(incoming, 0);
           lv_obj_set_y(outgoing, 0);
           lv_obj_set_y(incoming, ${screenheight});
-          lv_obj_clear_flag(outgoing, LV_OBJ_FLAG_HIDDEN);
-          lv_obj_clear_flag(incoming, LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(outgoing, false);
+          lv_obj_set_hidden(incoming, false);
 
           lv_anim_t current_slide;
           lv_anim_init(&current_slide);
@@ -4691,8 +4762,8 @@ script:
           id(now_playing_art_mode) = false;
       - delay: 300ms
       - lambda: |-
-          lv_obj_add_flag(id(slide_outgoing_art), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(slide_incoming_art), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_set_hidden(id(slide_outgoing_art), true);
+          lv_obj_set_hidden(id(slide_incoming_art), true);
           image::Image *front = id(room_art_front) == 1 ? id(room_art_b) : id(room_art_a);
           lv_img_set_src(id(incoming_art), id(sendspin_album_art_valid) ? front->get_lv_image_dsc() : id(fallback_playing_image)->get_lv_image_dsc());
           lv_img_set_zoom(id(incoming_art), LV_ZOOM_NONE);
@@ -4764,14 +4835,14 @@ script:
           id(timer_seconds_remaining).publish_state(id(timer_seconds_left));
 
           if (!found || total <= 0) {
-            lv_obj_add_flag(id(timer_progress_arc), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(idle_timer_block), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(timer_progress_arc), true);
+            lv_obj_set_hidden(id(idle_timer_block), true);
             id(vi_timer_list_open) = false;
             id(vi_timer_sel).clear();
             id(cancel_timer_button_timeout)->stop();
-            lv_obj_add_flag(id(cancel_timer_button), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(cancel_timer_button), true);
             if (id(standby_background_enabled).state) {
-              lv_obj_clear_flag(id(standby_background_widget), LV_OBJ_FLAG_HIDDEN);
+              lv_obj_set_hidden(id(standby_background_widget), false);
               lv_obj_move_background(id(standby_background_widget));
             }
             return;
@@ -4793,9 +4864,9 @@ script:
           const bool on_timer_screen = id(va_phase) == ${va_phase_idle} && id(idle_page)->is_showing();
           lv_arc_set_value(id(timer_progress_arc), arc_value);
           if (on_timer_screen) {
-            lv_obj_add_flag(id(timer_progress_arc), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(timer_progress_arc), true);
           } else {
-            lv_obj_clear_flag(id(timer_progress_arc), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(timer_progress_arc), false);
             lv_obj_move_foreground(id(timer_progress_arc));
           }
 
@@ -4852,12 +4923,12 @@ script:
           lv_obj_t *rings[6] = {id(idle_timer_ring0), id(idle_timer_ring1), id(idle_timer_ring2),
                                 id(idle_timer_ring3), id(idle_timer_ring4), id(idle_timer_ring5)};
           for (int k = 0; k < 6; k++) {
-            if (k >= n) { lv_obj_add_flag(rings[k], LV_OBJ_FLAG_HIDDEN); continue; }
+            if (k >= n) { lv_obj_set_hidden(rings[k], true); continue; }
             int v = (int) lroundf(1000.0f * (float) left_k(k) / scale);
             lv_arc_set_value(rings[k], std::max(0, std::min(1000, v)));
             lv_obj_set_style_arc_color(rings[k], colour_k(k), LV_PART_INDICATOR);
-            lv_obj_set_style_arc_opa(rings[k], k == sel ? LV_OPA_COVER : (lv_opa_t) 102, LV_PART_INDICATOR);
-            lv_obj_clear_flag(rings[k], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_arc_opa(rings[k], k == sel ? (lv_opa_t) LV_OPA_COVER : (lv_opa_t) 102, LV_PART_INDICATOR);
+            lv_obj_set_hidden(rings[k], false);
           }
 
           char text[16];
@@ -4866,11 +4937,11 @@ script:
           // With the list open and more than one other timer, the pills use
           // the space of the number and icon.
           if (list_open && n > 2) {
-            lv_obj_add_flag(id(idle_timer_countdown), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(cancel_timer_button), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(idle_timer_countdown), true);
+            lv_obj_set_hidden(id(cancel_timer_button), true);
           } else {
-            lv_obj_clear_flag(id(idle_timer_countdown), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(id(cancel_timer_button), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(idle_timer_countdown), false);
+            lv_obj_set_hidden(id(cancel_timer_button), false);
           }
 
           std::string pill = name_k(sel);
@@ -4894,21 +4965,21 @@ script:
             fmt_time(left_k(k), t2, sizeof(t2));
             std::string line = name_k(k) + "  " + t2;
             lv_label_set_text(alabels[j], line.c_str());
-            lv_obj_clear_flag(alts[j], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(alts[j], false);
             j++;
           }
-          for (; j < 5; j++) lv_obj_add_flag(alts[j], LV_OBJ_FLAG_HIDDEN);
+          for (; j < 5; j++) lv_obj_set_hidden(alts[j], true);
 
           if (id(va_phase) == ${va_phase_idle}) {
-            lv_obj_add_flag(id(standby_background_widget), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(id(idle_center_block), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(id(idle_timer_block), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(standby_background_widget), true);
+            lv_obj_set_hidden(id(idle_center_block), true);
+            lv_obj_set_hidden(id(idle_timer_block), false);
             lv_obj_move_foreground(id(idle_timer_block));
           } else {
-            lv_obj_add_flag(id(idle_timer_block), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(idle_timer_block), true);
             id(vi_timer_list_open) = false;
             id(cancel_timer_button_timeout)->stop();
-            lv_obj_add_flag(id(cancel_timer_button), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(cancel_timer_button), true);
           }
       - if:
           condition:
@@ -6225,8 +6296,8 @@ lvgl:
                     - lambda: |-
                         id(controls_seek_active) = false;
                         lv_label_set_text(id(controls_prev_icon), "\U000F04AE");
-                        lv_obj_add_flag(id(controls_seek_label), LV_OBJ_FLAG_HIDDEN);
-                        lv_obj_clear_flag(id(controls_artist_label), LV_OBJ_FLAG_HIDDEN);
+                        lv_obj_set_hidden(id(controls_seek_label), true);
+                        lv_obj_set_hidden(id(controls_artist_label), false);
                     - script.execute: controls_seek_send
             widgets:
               - label:
@@ -6297,8 +6368,8 @@ lvgl:
                     - lambda: |-
                         id(controls_seek_active) = false;
                         lv_label_set_text(id(controls_next_icon), "\U000F04AD");
-                        lv_obj_add_flag(id(controls_seek_label), LV_OBJ_FLAG_HIDDEN);
-                        lv_obj_clear_flag(id(controls_artist_label), LV_OBJ_FLAG_HIDDEN);
+                        lv_obj_set_hidden(id(controls_seek_label), true);
+                        lv_obj_set_hidden(id(controls_artist_label), false);
                     - script.execute: controls_seek_send
             widgets:
               - label:
@@ -6592,7 +6663,7 @@ lvgl:
                         then:
                           - if:
                               condition:
-                                lambda: 'return lv_obj_has_flag(id(player_volume_alt_btn), LV_OBJ_FLAG_HIDDEN);'
+                                lambda: 'return lv_obj_is_hidden(id(player_volume_alt_btn));'
                               then:
                                 - script.execute: volume_picker_open
                               else:
@@ -7030,29 +7101,52 @@ lvgl:
             scrollable: false
             hidden: true
 
+        # ONE Lights list: header icon + title, one pill per configured
+        # light, a 'Scenes' section label, one pill per configured scene.
+        # pulldown_layout hides the unused slots and packs the rest (first
+        # row at screen y 146, 50 px apart). Taller than the screen scrolls,
+        # like Playlists; a swipe down from the top edge leaves for the
+        # Assistant only while the list is at its top (pulldown_at_top).
         - obj:
-            id: pulldown_lights_group
-            align: TOP_MID
-            x: 0
-            y: 0
-            width: ${imagewidth}
-            height: ${imageheight}
+            id: pulldown_list
+            align: CENTER
+            width: 360
+            height: 360
+            radius: 0
             bg_opa: TRANSP
-            border_opa: TRANSP
+            border_width: 0
             pad_all: 0
-            scrollable: false
-            clickable: false
+            pad_bottom: 60
+            clickable: true
+            scrollable: true
+            scroll_dir: VER
+            scrollbar_mode: "OFF"
             widgets:
+              - label:
+                  id: pulldown_header_icon
+                  align: CENTER
+                  y: -118
+                  text: "\U000F0335"  # MDI lightbulb
+                  text_color: 0xFFFFFF
+                  text_font: font_mdi_timer
+              - label:
+                  id: pulldown_header_title
+                  align: CENTER
+                  y: -82
+                  text: "Lights"
+                  text_color: 0xFFFFFF
+                  text_font: font_ui_label
               - button:
                   id: pulldown1_button
                   align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
+                  y: -34
+                  width: 230
+                  height: 42
+                  radius: 21
                   bg_color: 0x151A22
                   bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
+                  border_color: 0x2A3240
+                  border_width: 2
                   shadow_width: 0
                   pad_all: 0
                   pressed:
@@ -7079,40 +7173,39 @@ lvgl:
                   widgets:
                     - label:
                         id: pulldown1_icon
-                        align: CENTER
-                        y: -24
+                        align: LEFT_MID
+                        x: 14
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown1_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
                         long_mode: DOT
                         text: "Light 1"
                         text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
+                        text_font: font_ui_pill
                     - label:
                         id: pulldown1_pct
-                        align: CENTER
-                        y: 34
+                        align: RIGHT_MID
+                        x: -21
                         text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
 
               - button:
                   id: pulldown2_button
                   align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
+                  y: 16
+                  width: 230
+                  height: 42
+                  radius: 21
                   bg_color: 0x151A22
                   bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
+                  border_color: 0x2A3240
+                  border_width: 2
                   shadow_width: 0
                   pad_all: 0
                   pressed:
@@ -7139,40 +7232,39 @@ lvgl:
                   widgets:
                     - label:
                         id: pulldown2_icon
-                        align: CENTER
-                        y: -24
+                        align: LEFT_MID
+                        x: 14
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown2_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
                         long_mode: DOT
                         text: "Light 2"
                         text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
+                        text_font: font_ui_pill
                     - label:
                         id: pulldown2_pct
-                        align: CENTER
-                        y: 34
+                        align: RIGHT_MID
+                        x: -21
                         text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
 
               - button:
                   id: pulldown3_button
                   align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
+                  y: 66
+                  width: 230
+                  height: 42
+                  radius: 21
                   bg_color: 0x151A22
                   bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
+                  border_color: 0x2A3240
+                  border_width: 2
                   shadow_width: 0
                   pad_all: 0
                   pressed:
@@ -7199,40 +7291,39 @@ lvgl:
                   widgets:
                     - label:
                         id: pulldown3_icon
-                        align: CENTER
-                        y: -24
+                        align: LEFT_MID
+                        x: 14
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown3_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
                         long_mode: DOT
                         text: "Light 3"
                         text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
+                        text_font: font_ui_pill
                     - label:
                         id: pulldown3_pct
-                        align: CENTER
-                        y: 34
+                        align: RIGHT_MID
+                        x: -21
                         text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
 
               - button:
                   id: pulldown4_button
                   align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
+                  y: 116
+                  width: 230
+                  height: 42
+                  radius: 21
                   bg_color: 0x151A22
                   bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
+                  border_color: 0x2A3240
+                  border_width: 2
                   shadow_width: 0
                   pad_all: 0
                   pressed:
@@ -7259,113 +7350,275 @@ lvgl:
                   widgets:
                     - label:
                         id: pulldown4_icon
-                        align: CENTER
-                        y: -24
+                        align: LEFT_MID
+                        x: 14
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown4_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
                         long_mode: DOT
                         text: "Light 4"
                         text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
+                        text_font: font_ui_pill
                     - label:
                         id: pulldown4_pct
-                        align: CENTER
-                        y: 34
+                        align: RIGHT_MID
+                        x: -21
                         text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
 
-        # Page dots (design language): 8 px white, 30 % / 100 %,
-        # one column at the right edge, since up/down moves the pages. Top to
-        # bottom in page order (lights, more lights, scenes); pulldown_layout
-        # centres the shown ones on y 0, 18 px apart. Dot k is page k-1.
-        - obj:
-            id: pulldown_dot1
-            align: CENTER
-            x: 163
-            y: 18
-            width: 8
-            height: 8
-            radius: 4
-            bg_color: 0xFFFFFF
-            bg_opa: 30%
-            border_width: 0
-            scrollable: false
-            clickable: false
-
-        - obj:
-            id: pulldown_dot2
-            align: CENTER
-            x: 163
-            y: -18
-            width: 8
-            height: 8
-            radius: 4
-            bg_color: 0xFFFFFF
-            bg_opa: 30%
-            border_width: 0
-            scrollable: false
-            clickable: false
-
-        - obj:
-            id: pulldown_dot3
-            align: CENTER
-            x: 163
-            y: 0
-            width: 8
-            height: 8
-            radius: 4
-            bg_color: 0xFFFFFF
-            bg_opa: 30%
-            border_width: 0
-            scrollable: false
-            clickable: false
-
-        - obj:
-            id: pulldown_scenes_group
-            align: TOP_MID
-            x: 0
-            y: 0
-            width: ${imagewidth}
-            height: ${imageheight}
-            bg_opa: TRANSP
-            border_opa: TRANSP
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            hidden: true
-            widgets:
-              # List screen (design language):
-              # header icon + title, list pills from screen y 146 every 50 px
-              # (pulldown_layout packs the used ones). No 'active' fill: HA's
-              # scene state is only the time it was last turned on.
-              - label:
-                  id: pulldown_scenes_icon
+              - button:
+                  id: pulldown5_button
                   align: CENTER
-                  y: -118
-                  text: "\U000F03D8"  # MDI palette
-                  text_color: 0xFFFFFF
-                  text_font: font_mdi_timer
-              - label:
-                  id: pulldown_scenes_title_label
+                  y: 166
+                  width: 230
+                  height: 42
+                  radius: 21
+                  bg_color: 0x151A22
+                  bg_opa: COVER
+                  border_color: 0x2A3240
+                  border_width: 2
+                  shadow_width: 0
+                  pad_all: 0
+                  pressed:
+                    bg_color: 0x2A3240
+                  on_click:
+                    - if:
+                        condition:
+                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
+                        then:
+                          - homeassistant.action:
+                              action: homeassistant.toggle
+                              data:
+                                entity_id: ${pulldown5_entity}
+                          - script.execute: home_timeout
+                  on_long_press:
+                    - if:
+                        condition:
+                          lambda: 'return !id(touch_swipe_detected);'
+                        then:
+                          - lambda: 'id(long_press_fired) = true;'
+                          - script.execute:
+                              id: open_brightness_slider
+                              light_index: 5
+                  widgets:
+                    - label:
+                        id: pulldown5_icon
+                        align: LEFT_MID
+                        x: 14
+                        text: "\U000F0336"
+                        text_color: 0x9AA4B2
+                        text_font: font_mdi_tile
+                    - label:
+                        id: pulldown5_button_label
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
+                        long_mode: DOT
+                        text: "Light 5"
+                        text_color: 0xFFFFFF
+                        text_font: font_ui_pill
+                    - label:
+                        id: pulldown5_pct
+                        align: RIGHT_MID
+                        x: -21
+                        text: "Off"
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
+
+              - button:
+                  id: pulldown6_button
                   align: CENTER
-                  y: -82
+                  y: 216
+                  width: 230
+                  height: 42
+                  radius: 21
+                  bg_color: 0x151A22
+                  bg_opa: COVER
+                  border_color: 0x2A3240
+                  border_width: 2
+                  shadow_width: 0
+                  pad_all: 0
+                  pressed:
+                    bg_color: 0x2A3240
+                  on_click:
+                    - if:
+                        condition:
+                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
+                        then:
+                          - homeassistant.action:
+                              action: homeassistant.toggle
+                              data:
+                                entity_id: ${pulldown6_entity}
+                          - script.execute: home_timeout
+                  on_long_press:
+                    - if:
+                        condition:
+                          lambda: 'return !id(touch_swipe_detected);'
+                        then:
+                          - lambda: 'id(long_press_fired) = true;'
+                          - script.execute:
+                              id: open_brightness_slider
+                              light_index: 6
+                  widgets:
+                    - label:
+                        id: pulldown6_icon
+                        align: LEFT_MID
+                        x: 14
+                        text: "\U000F0336"
+                        text_color: 0x9AA4B2
+                        text_font: font_mdi_tile
+                    - label:
+                        id: pulldown6_button_label
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
+                        long_mode: DOT
+                        text: "Light 6"
+                        text_color: 0xFFFFFF
+                        text_font: font_ui_pill
+                    - label:
+                        id: pulldown6_pct
+                        align: RIGHT_MID
+                        x: -21
+                        text: "Off"
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
+
+              - button:
+                  id: pulldown7_button
+                  align: CENTER
+                  y: 266
+                  width: 230
+                  height: 42
+                  radius: 21
+                  bg_color: 0x151A22
+                  bg_opa: COVER
+                  border_color: 0x2A3240
+                  border_width: 2
+                  shadow_width: 0
+                  pad_all: 0
+                  pressed:
+                    bg_color: 0x2A3240
+                  on_click:
+                    - if:
+                        condition:
+                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
+                        then:
+                          - homeassistant.action:
+                              action: homeassistant.toggle
+                              data:
+                                entity_id: ${pulldown7_entity}
+                          - script.execute: home_timeout
+                  on_long_press:
+                    - if:
+                        condition:
+                          lambda: 'return !id(touch_swipe_detected);'
+                        then:
+                          - lambda: 'id(long_press_fired) = true;'
+                          - script.execute:
+                              id: open_brightness_slider
+                              light_index: 7
+                  widgets:
+                    - label:
+                        id: pulldown7_icon
+                        align: LEFT_MID
+                        x: 14
+                        text: "\U000F0336"
+                        text_color: 0x9AA4B2
+                        text_font: font_mdi_tile
+                    - label:
+                        id: pulldown7_button_label
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
+                        long_mode: DOT
+                        text: "Light 7"
+                        text_color: 0xFFFFFF
+                        text_font: font_ui_pill
+                    - label:
+                        id: pulldown7_pct
+                        align: RIGHT_MID
+                        x: -21
+                        text: "Off"
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
+
+              - button:
+                  id: pulldown8_button
+                  align: CENTER
+                  y: 316
+                  width: 230
+                  height: 42
+                  radius: 21
+                  bg_color: 0x151A22
+                  bg_opa: COVER
+                  border_color: 0x2A3240
+                  border_width: 2
+                  shadow_width: 0
+                  pad_all: 0
+                  pressed:
+                    bg_color: 0x2A3240
+                  on_click:
+                    - if:
+                        condition:
+                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
+                        then:
+                          - homeassistant.action:
+                              action: homeassistant.toggle
+                              data:
+                                entity_id: ${pulldown8_entity}
+                          - script.execute: home_timeout
+                  on_long_press:
+                    - if:
+                        condition:
+                          lambda: 'return !id(touch_swipe_detected);'
+                        then:
+                          - lambda: 'id(long_press_fired) = true;'
+                          - script.execute:
+                              id: open_brightness_slider
+                              light_index: 8
+                  widgets:
+                    - label:
+                        id: pulldown8_icon
+                        align: LEFT_MID
+                        x: 14
+                        text: "\U000F0336"
+                        text_color: 0x9AA4B2
+                        text_font: font_mdi_tile
+                    - label:
+                        id: pulldown8_button_label
+                        align: LEFT_MID
+                        x: 53
+                        width: 112
+                        long_mode: DOT
+                        text: "Light 8"
+                        text_color: 0xFFFFFF
+                        text_font: font_ui_pill
+                    - label:
+                        id: pulldown8_pct
+                        align: RIGHT_MID
+                        x: -21
+                        text: "Off"
+                        text_color: 0x9AA4B2
+                        text_font: font_ui_pct
+
+              - label:
+                  id: pulldown_scenes_section_label
+                  align: CENTER
+                  y: 8
                   text: "Scenes"
-                  text_color: 0xFFFFFF
-                  text_font: font_ui_label
-
+                  text_color: 0x9AA4B2
+                  text_font: font_ui_small
               - button:
                   id: scene1_button
                   align: CENTER
-                  y: -34
+                  y: 46
                   width: 230
                   height: 42
                   radius: 21
@@ -7401,7 +7654,7 @@ lvgl:
               - button:
                   id: scene2_button
                   align: CENTER
-                  y: 16
+                  y: 96
                   width: 230
                   height: 42
                   radius: 21
@@ -7437,7 +7690,7 @@ lvgl:
               - button:
                   id: scene3_button
                   align: CENTER
-                  y: 66
+                  y: 146
                   width: 230
                   height: 42
                   radius: 21
@@ -7473,7 +7726,7 @@ lvgl:
               - button:
                   id: scene4_button
                   align: CENTER
-                  y: 116
+                  y: 196
                   width: 230
                   height: 42
                   radius: 21
@@ -7504,260 +7757,6 @@ lvgl:
                         text: "Off"
                         text_color: 0xFFFFFF
                         text_font: font_ui_pill
-                        text_align: CENTER
-
-        - obj:
-            id: pulldown_lights_group2
-            align: TOP_MID
-            x: 0
-            y: 0
-            width: ${imagewidth}
-            height: ${imageheight}
-            bg_opa: TRANSP
-            border_opa: TRANSP
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            hidden: true
-            widgets:
-              - button:
-                  id: pulldown5_button
-                  align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
-                  bg_color: 0x151A22
-                  bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
-                  shadow_width: 0
-                  pad_all: 0
-                  pressed:
-                    bg_color: 0x2A3240
-                  on_click:
-                    - if:
-                        condition:
-                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
-                        then:
-                          - homeassistant.action:
-                              action: homeassistant.toggle
-                              data:
-                                entity_id: ${pulldown5_entity}
-                          - script.execute: home_timeout
-                  on_long_press:
-                    - if:
-                        condition:
-                          lambda: 'return !id(touch_swipe_detected);'
-                        then:
-                          - lambda: 'id(long_press_fired) = true;'
-                          - script.execute:
-                              id: open_brightness_slider
-                              light_index: 5
-                  widgets:
-                    - label:
-                        id: pulldown5_icon
-                        align: CENTER
-                        y: -24
-                        text: "\U000F0336"
-                        text_color: 0x9AA4B2
-                        text_font: font_mdi_tile
-                    - label:
-                        id: pulldown5_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
-                        long_mode: DOT
-                        text: "Light 5"
-                        text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
-                    - label:
-                        id: pulldown5_pct
-                        align: CENTER
-                        y: 34
-                        text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
-
-              - button:
-                  id: pulldown6_button
-                  align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
-                  bg_color: 0x151A22
-                  bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
-                  shadow_width: 0
-                  pad_all: 0
-                  pressed:
-                    bg_color: 0x2A3240
-                  on_click:
-                    - if:
-                        condition:
-                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
-                        then:
-                          - homeassistant.action:
-                              action: homeassistant.toggle
-                              data:
-                                entity_id: ${pulldown6_entity}
-                          - script.execute: home_timeout
-                  on_long_press:
-                    - if:
-                        condition:
-                          lambda: 'return !id(touch_swipe_detected);'
-                        then:
-                          - lambda: 'id(long_press_fired) = true;'
-                          - script.execute:
-                              id: open_brightness_slider
-                              light_index: 6
-                  widgets:
-                    - label:
-                        id: pulldown6_icon
-                        align: CENTER
-                        y: -24
-                        text: "\U000F0336"
-                        text_color: 0x9AA4B2
-                        text_font: font_mdi_tile
-                    - label:
-                        id: pulldown6_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
-                        long_mode: DOT
-                        text: "Light 6"
-                        text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
-                    - label:
-                        id: pulldown6_pct
-                        align: CENTER
-                        y: 34
-                        text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
-
-              - button:
-                  id: pulldown7_button
-                  align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
-                  bg_color: 0x151A22
-                  bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
-                  shadow_width: 0
-                  pad_all: 0
-                  pressed:
-                    bg_color: 0x2A3240
-                  on_click:
-                    - if:
-                        condition:
-                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
-                        then:
-                          - homeassistant.action:
-                              action: homeassistant.toggle
-                              data:
-                                entity_id: ${pulldown7_entity}
-                          - script.execute: home_timeout
-                  on_long_press:
-                    - if:
-                        condition:
-                          lambda: 'return !id(touch_swipe_detected);'
-                        then:
-                          - lambda: 'id(long_press_fired) = true;'
-                          - script.execute:
-                              id: open_brightness_slider
-                              light_index: 7
-                  widgets:
-                    - label:
-                        id: pulldown7_icon
-                        align: CENTER
-                        y: -24
-                        text: "\U000F0336"
-                        text_color: 0x9AA4B2
-                        text_font: font_mdi_tile
-                    - label:
-                        id: pulldown7_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
-                        long_mode: DOT
-                        text: "Light 7"
-                        text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
-                    - label:
-                        id: pulldown7_pct
-                        align: CENTER
-                        y: 34
-                        text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
-                        text_align: CENTER
-
-              - button:
-                  id: pulldown8_button
-                  align: CENTER
-                  width: 112
-                  height: 112
-                  radius: 24
-                  bg_color: 0x151A22
-                  bg_opa: COVER
-                  border_color: 0x232A35
-                  border_width: 1
-                  shadow_width: 0
-                  pad_all: 0
-                  pressed:
-                    bg_color: 0x2A3240
-                  on_click:
-                    - if:
-                        condition:
-                          lambda: 'bool was_long = id(long_press_fired); id(long_press_fired) = false; return !id(touch_swipe_detected) && !was_long;'
-                        then:
-                          - homeassistant.action:
-                              action: homeassistant.toggle
-                              data:
-                                entity_id: ${pulldown8_entity}
-                          - script.execute: home_timeout
-                  on_long_press:
-                    - if:
-                        condition:
-                          lambda: 'return !id(touch_swipe_detected);'
-                        then:
-                          - lambda: 'id(long_press_fired) = true;'
-                          - script.execute:
-                              id: open_brightness_slider
-                              light_index: 8
-                  widgets:
-                    - label:
-                        id: pulldown8_icon
-                        align: CENTER
-                        y: -24
-                        text: "\U000F0336"
-                        text_color: 0x9AA4B2
-                        text_font: font_mdi_tile
-                    - label:
-                        id: pulldown8_button_label
-                        align: CENTER
-                        y: 12
-                        width: 100
-                        long_mode: DOT
-                        text: "Light 8"
-                        text_color: 0xFFFFFF
-                        text_font: font_ui_label
-                        text_align: CENTER
-                    - label:
-                        id: pulldown8_pct
-                        align: CENTER
-                        y: 34
-                        text: "Off"
-                        text_color: 0x6B7480
-                        text_font: font_ui_small
                         text_align: CENTER
 
         # Brightness overlay: same layout as the volume

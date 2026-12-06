@@ -168,7 +168,7 @@ interval:
           else if (p == ${va_phase_replying}) t = "Responding";
           if (t != nullptr) {
             lv_label_set_text(id(vi_phase_label), t);
-            lv_obj_clear_flag(id(vi_phase_label), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(vi_phase_label), false);
           } else {
-            lv_obj_add_flag(id(vi_phase_label), LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(id(vi_phase_label), true);
           }
