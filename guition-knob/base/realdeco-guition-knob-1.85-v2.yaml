@@ -87,7 +87,6 @@ substitutions:
   va_phase_replying: "4"
   va_phase_error: "5"
   va_phase_timer_ringing: "6"
-  clock_style_digital: "0"
 
 external_components:
   - source: github://RAR/esphome-drv2605
@@ -135,10 +134,7 @@ esphome:
       - script.execute: refresh_shuffle_repeat_buttons
       - script.execute: refresh_pulldown_states
       - script.execute: led_ring_apply_state
-      - script.execute:
-          id: apply_clock_style
-          # One clock face only (ours): always the digital one.
-          style_mode: !lambda 'return ${clock_style_digital};'
+      - script.execute: apply_clock_style
       - lambda: 'id(timer_seconds_remaining).publish_state(0);'
       # Assistant is only for one volume screen: start on the last
       # Speaker / Group pick.
@@ -497,10 +493,6 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
-  - id: clock_style_mode
-    type: int
-    restore_value: no
-    initial_value: "${clock_style_digital}"
   - id: shuffle_state
     type: bool
     restore_value: yes
@@ -1249,9 +1241,7 @@ switch:
     on_turn_on:
       - if:
           condition:
-            and:
-              - lvgl.page.is_showing: idle_page
-              - lambda: 'return id(clock_style_mode) == ${clock_style_digital};'
+            lvgl.page.is_showing: idle_page
           then:
             - lvgl.widget.show: date_label
     on_turn_off:
@@ -1984,9 +1974,7 @@ text_sensor:
     on_value:
       - if:
           condition:
-            and:
-              - lvgl.page.is_showing: idle_page
-              - lambda: 'return id(clock_style_mode) == ${clock_style_digital};'
+            lvgl.page.is_showing: idle_page
           then:
             - lvgl.label.update:
                 id: clock_label
@@ -2026,9 +2014,7 @@ text_sensor:
     on_value:
       - if:
           condition:
-            and:
-              - lvgl.page.is_showing: idle_page
-              - lambda: 'return id(clock_style_mode) == ${clock_style_digital};'
+            lvgl.page.is_showing: idle_page
           then:
             - lvgl.label.update:
                 id: date_label
@@ -2053,7 +2039,6 @@ text_sensor:
           condition:
             and:
               - lvgl.page.is_showing: idle_page
-              - lambda: 'return id(clock_style_mode) == ${clock_style_digital};'
               - lambda: 'return !id(timer_is_active);'
           then:
             - lvgl.label.update:
@@ -2089,7 +2074,6 @@ text_sensor:
           condition:
             and:
               - lvgl.page.is_showing: idle_page
-              - lambda: 'return id(clock_style_mode) == ${clock_style_digital};'
               - lambda: 'return !id(timer_is_active);'
           then:
             - if:
@@ -2833,11 +2817,8 @@ script:
   # faces and their code were removed.
   - id: apply_clock_style
     mode: restart
-    parameters:
-      style_mode: int
     then:
       - lambda: |-
-          id(clock_style_mode) = style_mode;
           lv_obj_set_hidden(id(clock_label), false);
           lv_obj_set_hidden(id(idle_center_block), false);
           if (id(clock_show_date).state) {
@@ -4180,9 +4161,7 @@ script:
           condition:
             lambda: 'return !id(timer_is_active);'
           then:
-            - script.execute:
-                id: apply_clock_style
-                style_mode: !lambda 'return id(clock_style_mode);'
+            - script.execute: apply_clock_style
 
   - id: cancel_timer_button_timeout
     mode: restart

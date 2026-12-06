@@ -39,9 +39,7 @@ script:
       - script.execute:
           id: set_ui_phase
           phase: !lambda 'return id(ui_phase);'
-      - script.execute:
-          id: apply_clock_style
-          style_mode: !lambda 'return id(clock_style_mode);'
+      - script.execute: apply_clock_style
       - delay: 1s
       - script.execute: refresh_pulldown_states
 
