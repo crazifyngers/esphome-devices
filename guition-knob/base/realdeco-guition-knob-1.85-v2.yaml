@@ -168,13 +168,6 @@ ota:
   - platform: esphome
 
 wifi:
-  on_connect:
-    - delay: 1s
-    - if:
-        condition:
-          switch.is_on: standby_background_enabled
-        then:
-          - script.execute: load_standby_background
   ap:
 
 improv_serial:
@@ -548,35 +541,6 @@ image:
     type: GRAYSCALE
     dither: NONE
     transparency: alpha_channel
-
-### wallpaper
-
-  - platform: online_image
-    id: standby_background_image
-    url: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/Other/360x360/clock.png
-    format: PNG
-    type: RGB565
-    resize: ${imagewidth}x${imageheight}
-    update_interval: never
-    on_download_finished:
-      - if:
-          condition:
-            switch.is_on: standby_background_enabled
-          then:
-            - lvgl.image.update:
-                id: standby_background_widget
-                src: standby_background_image
-            - lvgl.image.update:
-                id: pulldown_background_widget
-                src: standby_background_image
-            - lvgl.image.update:
-                id: pullup_background_widget
-                src: standby_background_image
-            - lambda: |-
-                lv_obj_set_hidden(id(standby_background_widget), false);
-                lv_obj_set_hidden(id(pulldown_background_widget), false);
-                lv_obj_set_hidden(id(pullup_background_widget), false);
-
 
 ### Album art from Home Assistant (the room player's entity_picture). Two
 ### images: the one on show (room_art_front) and the one the next picture
@@ -1255,21 +1219,6 @@ switch:
     on_turn_off:
       - script.execute: standby_screen_activity
 
-  - platform: template
-    id: standby_background_enabled
-    name: Standby clock background
-    icon: "mdi:image-outline"
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-    on_turn_on:
-      - script.execute: load_standby_background
-    on_turn_off:
-      - lambda: |-
-          lv_obj_set_hidden(id(standby_background_widget), true);
-          lv_obj_set_hidden(id(pulldown_background_widget), true);
-      - online_image.release: standby_background_image
-
   - platform: gpio
     name: Speaker Enable
     icon: "mdi:speaker"
@@ -1398,45 +1347,6 @@ number:
     initial_value: 60
     set_action:
       - script.execute: standby_screen_activity
-
-select:
-  # Clock Style select removed: only the digital face is
-  # used. The other faces' code is still in this file but never shown.
-  - platform: template
-    id: standby_background_choice
-    name: Standby clock background image
-    icon: "mdi:image-multiple-outline"
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_option: clock
-    options:
-      - blackvelvet
-      - chip
-      - chip2
-      - clock
-      - cyanvelvet
-      - darkrose
-      - hacker
-      - leaves
-      - mission
-      - neonwaves
-      - purplevelvet
-      - redmarble
-      - starrysky
-      - tron
-      - waterdrops
-      - waves
-    set_action:
-      - script.execute: standby_screen_activity
-      - if:
-          condition:
-            switch.is_on: standby_background_enabled
-          then:
-            - online_image.set_url:
-                id: standby_background_image
-                url: !lambda |-
-                  return "https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/Other/360x360/" + x + ".png";
 
 text:
   - platform: template
@@ -3148,12 +3058,10 @@ script:
                 const int from = area(id(ui_phase));
                 if (target == ${ui_phase_pulldown}) {
                   // Lights never show the album art behind the tiles.
-                  lv_obj_set_hidden(id(pulldown_background_widget), false);
                   lv_obj_set_hidden(id(pulldown_album_art_widget), true);
                   lv_obj_set_hidden(id(pulldown_album_art_dim), true);
                 } else if (target == ${ui_phase_pullup}) {
                   // Assistant: plain black, no album art.
-                  lv_obj_set_hidden(id(pullup_background_widget), false);
                   lv_obj_set_hidden(id(pullup_album_art_widget), true);
                   lv_obj_set_hidden(id(pullup_album_art_dim), true);
                 }
@@ -3820,14 +3728,6 @@ script:
 
 
 
-  - id: load_standby_background
-    mode: restart
-    then:
-      - online_image.set_url:
-          id: standby_background_image
-          url: !lambda |-
-            return "https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/Other/360x360/" + id(standby_background_choice).current_option().str() + ".png";
-
   - id: standby_screen_activity
     mode: restart
     then:
@@ -4296,10 +4196,6 @@ script:
             id(vi_timer_sel).clear();
             id(cancel_timer_button_timeout)->stop();
             lv_obj_set_hidden(id(cancel_timer_button), true);
-            if (id(standby_background_enabled).state) {
-              lv_obj_set_hidden(id(standby_background_widget), false);
-              lv_obj_move_background(id(standby_background_widget));
-            }
             return;
           }
 
@@ -4426,7 +4322,6 @@ script:
           for (; j < 5; j++) lv_obj_set_hidden(alts[j], true);
 
           if (id(va_phase) == ${va_phase_idle}) {
-            lv_obj_set_hidden(id(standby_background_widget), true);
             lv_obj_set_hidden(id(idle_center_block), true);
             lv_obj_set_hidden(id(idle_timer_block), false);
             lv_obj_move_foreground(id(idle_timer_block));
@@ -4858,19 +4753,6 @@ lvgl:
     - id: idle_page
       bg_color: 0x000000
       widgets:
-        - image:
-            id: standby_background_widget
-            align: TOP_MID
-            x: 0
-            y: 0
-            src: standby_background_image
-            width: ${imagewidth}
-            height: ${imageheight}
-            antialias: false
-            clickable: false
-            hidden: true
-
-
         - obj:
             id: idle_center_block
             align: CENTER
@@ -6425,18 +6307,6 @@ lvgl:
       bg_color: 0x000000
       widgets:
         - image:
-            id: pulldown_background_widget
-            align: TOP_MID
-            x: 0
-            y: 0
-            src: standby_background_image
-            width: ${imagewidth}
-            height: ${imageheight}
-            antialias: false
-            clickable: false
-            hidden: true
-
-        - image:
             id: pulldown_album_art_widget
             align: TOP_MID
             x: 0
@@ -7252,18 +7122,6 @@ lvgl:
     - id: pullup_page
       bg_color: 0x000000
       widgets:
-        - image:
-            id: pullup_background_widget
-            align: TOP_MID
-            x: 0
-            y: 0
-            src: standby_background_image
-            width: ${imagewidth}
-            height: ${imageheight}
-            antialias: false
-            clickable: false
-            hidden: true
-
         - image:
             id: pullup_album_art_widget
             align: TOP_MID

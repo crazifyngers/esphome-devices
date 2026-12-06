@@ -12,12 +12,8 @@
 #  - Assistant page: redesigned in the base; its old avatar
 #    talk buttons and their pictures are gone.
 #  - Songs with no artwork show a white music note (base: fallback_playing_image).
-#  - No AI wallpapers (design rule: no AI-generated pictures):
-#    the "Standby clock background" switch is forced off and hidden, its
-#    picture select hidden, so the 16 xiaozhi "Other" wallpapers are never
-#    downloaded; the three background widgets (clock, pull-down, pull-up)
-#    are made transparent, because the base un-hides the pull-down/pull-up
-#    ones whatever the switch says. Screens are plain black behind.
+#  - No wallpapers (design rule: no AI-generated pictures): the base has no
+#    standby background; screens are plain black behind.
 #
 #  - Boot: no "Home Connected" text or voice clip and no 2-3.5 s wait
 #    (startup sound switch forced off and hidden; the base's
@@ -27,15 +23,6 @@
 #  Undo: remove this file from packages: in the device file and
 #  reinstall.
 # ============================================================================
-
-switch:
-  - id: !extend standby_background_enabled
-    restore_mode: ALWAYS_OFF
-    internal: true
-
-select:
-  - id: !extend standby_background_choice
-    internal: true
 
 script:
   # Boot without "Home Connected": the base's api on_client_connected (text
@@ -77,29 +64,10 @@ globals:
     type: int
     restore_value: no
     initial_value: "-1"
-  - id: vi_pullup_done
-    type: bool
-    restore_value: no
-    initial_value: "false"
 
 interval:
   - interval: 100ms
     then:
-      - if:
-          condition:
-            lambda: return !id(vi_pullup_done);
-          then:
-            # No wallpaper anywhere (see header).
-            - lvgl.widget.update:
-                id: standby_background_widget
-                opa: TRANSP
-            - lvgl.widget.update:
-                id: pulldown_background_widget
-                opa: TRANSP
-            - lvgl.widget.update:
-                id: pullup_background_widget
-                opa: TRANSP
-            - lambda: id(vi_pullup_done) = true;
       - if:
           condition:
             and:
