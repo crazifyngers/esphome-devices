@@ -15,21 +15,18 @@
 #  - No wallpapers (design rule: no AI-generated pictures): the base has no
 #    standby background; screens are plain black behind.
 #
-#  - Boot: no "Home Connected" text or voice clip and no 2-3.5 s wait
-#    (startup sound switch forced off and hidden; the base's
-#    on_client_connected removed by boot-quiet.yaml, its other steps run
-#    from vi_boot_done). Boot page: "Loading..." then straight to the clock.
+#  - Boot: no "Home Connected" text or voice clip and no wait. The base has
+#    no api on_client_connected; vi_boot_done is the only boot-done path and
+#    runs from the interval below once the API is connected. Boot page:
+#    "Loading..." then straight to the clock.
 #
 #  Undo: remove this file from packages: in the device file and
 #  reinstall.
 # ============================================================================
 
 script:
-  # Boot without "Home Connected": the base's api on_client_connected (text
-  # + clip + 2-3.5 s wait) is removed by boot-quiet.yaml; the interval below
-  # runs this once the API is connected instead. Same steps as the base's
-  # (Guition yaml ~160-187) minus the label, clip and wait. Re-check on each
-  # drift check.
+  # Boot done, with no "Home Connected" text, clip or wait: the interval
+  # below runs this once the API is connected.
   - id: vi_boot_done
     mode: single
     then:

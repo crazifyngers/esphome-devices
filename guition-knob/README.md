@@ -27,7 +27,7 @@ Started from [RealDeco/sendspin-guition](https://github.com/RealDeco/sendspin-gu
 |---|---|
 | `guition-knob.yaml` | The whole firmware as one package (base + overlays + diagnostics). Pull this file. |
 | `base/` | The firmware base (imported from RealDeco @9549f9b, now maintained here) |
-| `guition-incubator/` | Voice incubator voice, plain voice screen, GROUP button, quiet boot, timers |
+| `guition-incubator/` | Voice Incubator voice, plain voice screen (with its quiet boot), GROUP button, timers |
 | `ui/` | C++ helpers included by the firmware (theme colours, album-art fit, scrolling text, Now Playing) |
 
 All includes and file paths are relative to the YAML file that uses them, so the package works when downloaded as a remote package.
@@ -46,10 +46,13 @@ All includes and file paths are relative to the YAML file that uses them, so the
 | `ha_base_url` | `https://homeassistant.local:8123` | `https://homeassistant.local:8123` |
 | `satellite` | `""` | `my_knob` (name used in the voice events Home Assistant reads) |
 | `vi_timer_area` | `""` | a Home Assistant area id |
+| `vi_model` | `guition-jc3636k718c` | model name the knob reports to the Voice Incubator app (`voice_incubator: model:`) |
+| `vi_stt_gain` | `"2"` | gain on the microphone stream the app transcribes (fixed at build time) |
+| `vi_wake_gain` | `"1"` | gain on the microphone stream the app's wake word hears (fixed at build time) |
 | `controls_timeout_ms` | `3000` | Controls returns to Now Playing this long after the last touch while music plays |
 | `name`, `friendly_name` | | set in the device file |
 
-Playlist slots show the URIs set in the device's "My playlist N" entities in Home Assistant.
+Playlist slots show the URIs set in the device's "Playlist N URI" entities in Home Assistant.
 
 ## Attribution
 

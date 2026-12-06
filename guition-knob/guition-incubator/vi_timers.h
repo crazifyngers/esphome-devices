@@ -1,12 +1,12 @@
 // Voice Incubator timers for RealDeco's Guition knob UI.
 //
-// The base's refresh_timer_display lambda (sendspin-guition, a ~190-line
-// arc/hourglass/countdown drawing) reads `id(va).get_timers()`, i.e. ESPHome
-// voice_assistant's timer list. That component is gone under Voice Incubator,
-// whose timers live in the app and arrive as timer_progress events. Rather
-// than copy that lambda (and stop tracking RealDeco's changes to it), the
-// overlay declares a global with the id `va` of this type, so the unchanged
-// lambda compiles and draws the app's soonest timer.
+// The base's refresh_timer_display lambda (an arc/countdown drawing) reads
+// `id(va)`: get_timers(), as it did from ESPHome voice_assistant's timer list,
+// and this type's count, scale, names, ids, totals and left_of(). The
+// voice_assistant component is not in this firmware; the Voice Incubator's
+// timers live in the app and arrive as timer_progress events. The overlay
+// declares a global with the id `va` of this type, so the lambda compiles and
+// draws the app's timers.
 //
 // Fields are filled from timer_progress (guition-incubator/incubator.yaml);
 // the countdown runs here between events, as the Voice PE base does.

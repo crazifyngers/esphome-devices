@@ -5,11 +5,11 @@
 #  What it does: replaces the base's ESPHome voice_assistant + micro_wake_word
 #  with OHF-Voice/firmware-voice-incubator's voice_incubator component (the
 #  app does wake word models, STT, commands, replies and timers, like every
-#  other satellite in the house), and drives RealDeco's existing voice UI
-#  (va_page avatars, LED ring, timer arc/hourglass, text sensors) from the
+#  other satellite in the house), and drives the base's voice UI
+#  (va_page, LED ring, timer arc/hourglass, text sensors) from the
 #  app's events instead of voice_assistant's triggers.
 #
-#  Kept from the base, unchanged: screens, Sendspin/Music Assistant, media
+#  Used from the base as they are: screens, Sendspin/Music Assistant, media
 #  player, mixer, mute switch, LED ring logic (led_ring_apply_state),
 #  set_va_phase / set_ui_phase, refresh_timer_display (fed by
 #  vi_timers.h), touch gestures (tap while a voice phase is up -> stop),
@@ -33,15 +33,14 @@
 #    Voice PEs. Without AEC a reply that itself says "stop" could cut itself
 #    off: first thing to watch in testing.
 #
-#  Tracks main (owner rule, no pins): firmware-voice-incubator and the base.
-#  Every replaced item is a copy of the base's at 9549f9b (2026-11-11);
-#  re-check them against upstream before each install (README drift check).
+#  Tracks main (owner rule, no pins) of firmware-voice-incubator. The base is
+#  this repo's own copy (base/README.md) and does not track RealDeco's.
 # ============================================================================
 
 substitutions:
   vi_model: guition-jc3636k718c
-  # Mic gains (fixed at build time). The base's voice_assistant sent the mic to
-  # HA at volume_multiplier 2.0 and ran micro_wake_word at 1x; same here.
+  # Mic gains (fixed at build time): the stream the app transcribes (2x) and
+  # the stream its wake word hears (1x).
   vi_stt_gain: "2"
   vi_wake_gain: "1"
   # Area id whose voice_timer_list the cancel-timer button acts on.

@@ -20,7 +20,8 @@
 #  The base touch handler, set_ui_phase and set_va_phase read
 #  group_picker_open / call group_picker_close, so this file is required.
 #
-#  Undo: git revert the commit on branch nav-carousel.
+#  Undo: not by dropping this file from packages: alone; the base reads
+#  group_picker_open, so it would not build. Revert the commit that added it.
 # ============================================================================
 
 # The base never shows its own GROUP button (controls_group_button) again once
