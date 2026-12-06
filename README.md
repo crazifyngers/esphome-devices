@@ -56,3 +56,11 @@ Secrets (`!secret ...`) live only in the Builder's `secrets.yaml`, never in this
 ## Checks before every push
 
 Run `esphome config` on a copy of the tree with stub secrets (no compile; the Builder compiles).
+
+## Licence
+
+MIT, see `LICENSE`, except where a folder says otherwise:
+
+- `guition-knob/` started from RealDeco/sendspin-guition (MIT, `guition-knob/LICENSE.realdeco`).
+- `guition-knob/docs/navigation.png` contains CC BY-SA artwork and is shared under CC BY-SA 4.0 (`guition-knob/docs/ARTWORK-CREDITS.md`).
+- Components fetched at build time (for example OHF-Voice/firmware-voice-incubator) keep their own licences.
