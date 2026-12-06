@@ -892,18 +892,6 @@ media_player:
 
     on_play:
       then:
-        - if:
-            condition:
-              and:
-                - lambda: 'return id(va_phase) == ${va_phase_idle};'
-                - lambda: 'return !id(va_reply_active);'
-                - not:
-                    media_player.is_announcing:
-                      id: external_media_player
-            then:
-              - lambda: |-
-                  ESP_LOGW("va", "stopping wake word for media playback");
-              - script.execute: stop_wake_word
         - script.execute: led_ring_apply_state
         # Now Playing follows the room player in HA (room_state), not this one.
 
@@ -917,27 +905,11 @@ media_player:
                   id(va_reply_active) = false;
               - script.execute: finish_va_reply
             else:
-              - if:
-                  condition:
-                    and:
-                      - lambda: 'return id(va_phase) == ${va_phase_idle};'
-                      - not:
-                          media_player.is_announcing:
-                            id: external_media_player
-                  then:
-                    - script.execute: start_wake_word
               - script.execute: led_ring_apply_state
 
     on_pause:
       then:
         - script.execute: led_ring_apply_state
-        - if:
-            condition:
-              and:
-                - lambda: 'return id(va_phase) == ${va_phase_idle};'
-                - lambda: 'return !id(manual_va_active);'
-            then:
-              - script.execute: start_wake_word
 
 binary_sensor:
   - platform: gpio
@@ -1324,7 +1296,6 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     on_turn_off:
       - microphone.unmute:
-      - script.execute: start_wake_word
       # Assistant page look follows the mic (also when HA changes it); not
       # before boot is done (the switch restores during setup).
       - if:
@@ -1333,43 +1304,12 @@ switch:
           then:
             - script.execute: refresh_pullup_state
     on_turn_on:
-      - script.execute: stop_wake_word
       - microphone.mute:
       - if:
           condition:
             lambda: 'return id(boot_sound_played);'
           then:
             - script.execute: refresh_pullup_state
-
-  - platform: template
-    id: timer_ringing
-    optimistic: true
-    internal: true
-    restore_mode: ALWAYS_OFF
-    on_turn_off:
-      - micro_wake_word.disable_model: stop
-      - script.execute:
-          id: set_va_phase
-          phase: ${va_phase_idle}
-      - script.execute: disable_repeat
-      - if:
-          condition:
-            media_player.is_announcing:
-              id: external_media_player
-          then:
-            - media_player.stop:
-                announcement: true
-                id: external_media_player
-      - script.execute: led_ring_apply_state
-    on_turn_on:
-      - micro_wake_word.enable_model: stop
-      - script.execute:
-          id: set_va_phase
-          phase: ${va_phase_timer_ringing}
-      - script.execute: ring_timer
-      - script.execute: led_ring_apply_state
-      - delay: 15min
-      - switch.turn_off: timer_ringing
 
   - platform: template
     id: standby_screen_timeout_enabled
@@ -1530,26 +1470,6 @@ number:
 select:
   # Clock Style select removed: only the digital face is
   # used. The other faces' code is still in this file but never shown.
-  - platform: template
-    id: wake_word_engine_location
-    name: Wake word engine location
-    icon: "mdi:account-voice"
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_option: On device
-    options:
-      - In Home Assistant
-      - On device
-    set_action:
-      - script.execute: stop_wake_word
-      - delay: 500ms
-      - if:
-          condition:
-            switch.is_off: mute
-          then:
-            - script.execute: start_wake_word
-
   - platform: template
     id: standby_background_choice
     name: Standby clock background image
@@ -1853,205 +1773,6 @@ text:
     mode: text
     on_value:
       - script.execute: refresh_scene_labels
-
-micro_wake_word:
-  id: mww
-  stop_after_detection: false
-  task_stack_in_psram: true
-  models:
-    - model: okay_nabu
-      id: okay_nabu
-    - model: hey_jarvis
-      id: hey_jarvis
-#    - model: https://raw.githubusercontent.com/TaterTotterson/microWakeWords/refs/heads/main/microWakeWordsV3/hey_gwen.json
-#      id: hey_gwen
-#    - model: https://raw.githubusercontent.com/TaterTotterson/microWakeWords/refs/heads/main/microWakeWordsV3/hey_alfred.json
-#      id: hey_alfred
-
-### other wakewords to use at own risk.
-#    - alexa
-#      id: alexa
-#    - hey_mycroft
-#      id: hey_mycroft
-#    - model: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/refs/heads/main/MicroWakeWords/models/v2/hey_sarah.json
-#      id: hey_sarah
-#    - model: https://raw.githubusercontent.com/JohnnyPrimus/Custom_V2_MicroWakeWords/refs/heads/main/models/computer/computer.json
-#      id: computer
-#    - model: https://raw.githubusercontent.com/JohnnyPrimus/Custom_V2_MicroWakeWords/refs/heads/main/models/hey_friday/hey_friday.json
-#      id: hey_friday
-#    - model: https://github.com/kahrendt/microWakeWord/releases/download/okay_nabu_20241226.3/okay_nabu.json
-#      id: okay_nabu
-#    - model: https://raw.githubusercontent.com/formatBCE/Respeaker-Lite-ESPHome-integration/refs/heads/main/microwakeword/models/v2/kenobi.json
-#      id: kenobi
-#    - model: https://raw.githubusercontent.com/esphome/micro-wake-word-models/refs/heads/main/models/v2/experiments/choo_choo_homie.json
-#      id: choo_choo_homie
-#    - model: https://raw.githubusercontent.com/esphome/micro-wake-word-models/refs/heads/main/models/v2/experiments/hey_home_assistant.json
-#      id: hey_home_assistant
-#    - model: https://raw.githubusercontent.com/esphome/micro-wake-word-models/refs/heads/main/models/v2/experiments/hey_peppa_pig.json
-#      id: hey_peppa_pig
-#    - model: https://raw.githubusercontent.com/esphome/micro-wake-word-models/refs/heads/main/models/v2/experiments/okay_computer.json
-#      id: okay_computer
-
-    - model: https://github.com/kahrendt/microWakeWord/releases/download/stop/stop.json
-      id: stop
-      internal: true
-  on_wake_word_detected:
-    - lambda: |-
-        ESP_LOGW("va", "micro wake word detected: %s", wake_word.c_str());
-        if (wake_word == id(wake_word_1_label).state) {
-          id(active_image_set) = 1;
-        } else if (wake_word == id(wake_word_2_label).state) {
-          id(active_image_set) = 2;
-        } else {
-          id(active_image_set) = 1;
-          ESP_LOGW("va", "wake word did not match configured labels, falling back to image set 1");
-        }
-        ESP_LOGW("va", "using image set %d for wake word: %s", id(active_image_set), wake_word.c_str());
-    - if:
-        condition:
-          switch.is_on: wake_word_sound_switch
-        then:
-          - lambda: 'id(play_sound)->execute(false, std::string("wake_word_sound"));'
-    - if:
-        condition:
-          switch.is_off: mute
-        then:
-          - if:
-              condition:
-                switch.is_on: timer_ringing
-              then:
-                - switch.turn_off: timer_ringing
-              else:
-                - if:
-                    condition:
-                      voice_assistant.is_running:
-                    then:
-                      - voice_assistant.stop:
-                    else:
-                      - if:
-                          condition:
-                            media_player.is_announcing:
-                              id: external_media_player
-                          then:
-                            - media_player.stop:
-                                announcement: true
-                                id: external_media_player
-                          else:
-                            - voice_assistant.start:
-                                wake_word: !lambda return wake_word;
-
-voice_assistant:
-  id: va
-  microphone: box_mic
-  media_player: external_media_player
-  micro_wake_word: mww
-  noise_suppression_level: 2
-  auto_gain: 31dBFS
-  volume_multiplier: 2.0
-  on_start:
-    - lambda: |-
-        ESP_LOGW("va", "assist pipeline started");
-    - text_sensor.template.publish:
-        id: text_request
-        state: "..."
-    - text_sensor.template.publish:
-        id: text_response
-        state: "..."
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_waiting_for_command}
-  on_listening:
-    - lambda: |-
-        ESP_LOGW("va", "listening");
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_waiting_for_command}
-  on_stt_vad_start:
-    - lambda: |-
-        ESP_LOGW("va", "speech detected");
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_listening}
-  on_stt_vad_end:
-    - lambda: |-
-        ESP_LOGW("va", "speech ended, sending to STT");
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_thinking}
-  on_stt_end:
-    - lambda: |-
-        ESP_LOGW("va", "STT result: %s", x.c_str());
-    - text_sensor.template.publish:
-        id: text_request
-        state: !lambda return x;
-  on_tts_start:
-    - lambda: |-
-        ESP_LOGW("va", "TTS text: %s", x.c_str());
-    - text_sensor.template.publish:
-        id: text_response
-        state: !lambda return x;
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_replying}
-    - script.execute: activate_stop_word_once
-  on_tts_end:
-    - lambda: |-
-        ESP_LOGW("va", "TTS URL: %s", x.c_str());
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_replying}
-    - lambda: |-
-        id(va_reply_active) = true;
-  on_end:
-    - lambda: |-
-        ESP_LOGW("va", "assist pipeline ended");
-    - if:
-        condition:
-          lambda: return !id(va_reply_active);
-        then:
-          - script.execute: finish_va_reply
-  on_idle:
-    - lambda: |-
-        ESP_LOGW("va", "idle");
-  on_error:
-    - lambda: |-
-        ESP_LOGW("va", "error: %s - %s", code.c_str(), message.c_str());
-    - script.execute:
-        id: set_va_phase
-        phase: ${va_phase_error}
-    - delay: 3s
-    - if:
-        condition:
-          lambda: return id(va_phase) == ${va_phase_error};
-        then:
-          - script.execute:
-              id: set_va_phase
-              phase: ${va_phase_idle}
-          - if:
-              condition:
-                switch.is_off: mute
-              then:
-                - script.execute: start_wake_word
-  on_client_connected:
-    - script.execute: start_wake_word
-  on_client_disconnected:
-    - script.execute: stop_wake_word
-  on_timer_started:
-    - delay: 250ms
-    - script.execute: refresh_timer_display
-    - script.execute: standby_screen_activity
-  on_timer_updated:
-    - script.execute: refresh_timer_display
-    - script.execute: standby_screen_activity
-  on_timer_tick:
-    - script.execute: refresh_timer_display
-    - script.execute: standby_screen_activity
-  on_timer_cancelled:
-    - script.execute: refresh_timer_display
-    - script.execute: standby_screen_activity
-  on_timer_finished:
-    - script.execute: refresh_timer_display
-    - switch.turn_on: timer_ringing
 
 debug:
 
@@ -3026,42 +2747,6 @@ script:
                                                           blue: 0%
                                                           effect: "none"
 
-  - id: finish_va_reply
-    mode: restart
-    then:
-      - delay: 1500ms
-      - if:
-          condition:
-            lambda: 'return id(va_phase) == ${va_phase_replying} || id(va_phase) == ${va_phase_thinking};'
-          then:
-            - if:
-                condition:
-                  lambda: return id(manual_va_active);
-                then:
-                  - lambda: id(manual_va_active) = false;
-                  - script.execute:
-                      id: set_va_phase
-                      phase: ${va_phase_idle}
-                  - if:
-                      condition:
-                        lambda: return id(manual_va_resume_media);
-                      then:
-                        - lambda: id(manual_va_resume_media) = false;
-                        - media_player.toggle: sendspin_group_media_player
-                else:
-                  - script.execute:
-                      id: set_va_phase
-                      phase: ${va_phase_idle}
-            - if:
-                condition:
-                  lambda: return id(wake_word_engine_location).current_option() == "On device";
-                then:
-                  - lambda: id(va).set_use_wake_word(false);
-                  - script.execute: start_wake_word
-          else:
-            - lambda: |-
-                ESP_LOGW("va", "finish_va_reply: conversation continued, skipping reset");
-
   - id: set_va_phase
     mode: restart
     parameters:
@@ -3200,140 +2885,6 @@ script:
             - lambda: 'if (id(group_picker_open)) id(group_picker_close)->execute();'
       - component.update: va_phase_text
       - script.execute: led_ring_apply_state
-
-  - id: start_manual_va
-    mode: restart
-    parameters:
-      image_set: int
-    then:
-      - lambda: |-
-          id(manual_va_active) = true;
-          id(manual_va_resume_media) = id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_PLAYING;
-      - if:
-          condition:
-            media_player.is_playing: external_media_player
-          then:
-            - media_player.pause: external_media_player
-            - wait_until:
-                condition:
-                  not:
-                    media_player.is_playing: external_media_player
-                timeout: 1s
-      - if:
-          condition:
-            lambda: return id(wake_word_engine_location).current_option() == "In Home Assistant";
-          then:
-            - script.execute: stop_wake_word
-            - delay: 100ms
-          else:
-            - if:
-                condition:
-                  and:
-                    - switch.is_off: mute
-                    - not:
-                        micro_wake_word.is_running:
-                then:
-                  - micro_wake_word.start:
-      - lambda: |-
-          id(active_image_set) = image_set;
-      - script.execute:
-          id: set_va_phase
-          phase: ${va_phase_waiting_for_command}
-      - voice_assistant.start:
-          wake_word: !lambda |-
-            return image_set == 2 ? id(wake_word_2_label).state : id(wake_word_1_label).state;
-
-  - id: stop_active_va
-    mode: restart
-    then:
-      - if:
-          condition:
-            switch.is_on: timer_ringing
-          then:
-            - switch.turn_off: timer_ringing
-          else:
-            - if:
-                condition:
-                  media_player.is_announcing:
-                    id: external_media_player
-                then:
-                  - media_player.stop:
-                      announcement: true
-                      id: external_media_player
-            - if:
-                condition:
-                  voice_assistant.is_running:
-                then:
-                  - voice_assistant.stop:
-            - script.execute:
-                id: set_va_phase
-                phase: ${va_phase_idle}
-            - if:
-                condition:
-                  lambda: return id(manual_va_active);
-                then:
-                  - lambda: id(manual_va_active) = false;
-                  - if:
-                      condition:
-                        lambda: return id(manual_va_resume_media);
-                      then:
-                        - lambda: id(manual_va_resume_media) = false;
-                        - media_player.toggle: sendspin_group_media_player
-            - delay: 300ms
-            - script.execute: start_wake_word
-
-  - id: start_wake_word
-    mode: restart
-    then:
-      - if:
-          condition:
-            and:
-              - switch.is_off: mute
-              - not:
-                  voice_assistant.is_running:
-              - not:
-                  micro_wake_word.is_running:
-              - not:
-                  media_player.is_playing: external_media_player
-              - not:
-                  media_player.is_playing: sendspin_group_media_player
-              - lambda: return id(wake_word_engine_location).current_option() == "On device";
-          then:
-            - lambda: id(va).set_use_wake_word(false);
-            - lambda: |-
-                ESP_LOGW("va", "starting on-device wake word");
-            - micro_wake_word.start:
-      - if:
-          condition:
-            and:
-              - switch.is_off: mute
-              - not:
-                  voice_assistant.is_running:
-              - not:
-                  media_player.is_playing: external_media_player
-              - not:
-                  media_player.is_playing: sendspin_group_media_player
-              - lambda: return id(wake_word_engine_location).current_option() == "In Home Assistant";
-          then:
-            - lambda: id(va).set_use_wake_word(true);
-            - lambda: |-
-                ESP_LOGW("va", "starting HA wake word continuous mode");
-            - voice_assistant.start_continuous:
-
-  - id: stop_wake_word
-    mode: restart
-    then:
-      - if:
-          condition:
-            lambda: return id(wake_word_engine_location).current_option() == "In Home Assistant";
-          then:
-            - lambda: id(va).set_use_wake_word(false);
-            - voice_assistant.stop:
-      - if:
-          condition:
-            lambda: return id(wake_word_engine_location).current_option() == "On device";
-          then:
-            - micro_wake_word.stop:
 
   # Progress ring colour from the album art. Samples a 24x24
   # grid of the cover, keeps the colourful pixels (saturation >= 0.25, not too
@@ -4999,16 +4550,6 @@ script:
           then:
             - lvgl.widget.hide: cancel_timer_button
 
-  - id: cancel_active_timer
-    then:
-      - script.stop: cancel_timer_button_timeout
-      - lvgl.widget.hide: cancel_timer_button
-      - homeassistant.action:
-          action: conversation.process
-          data:
-            text: "cancel timer"
-            language: "en"
-
   - id: album_art_show_fallback
     mode: restart
     then:
@@ -5073,52 +4614,6 @@ script:
           id: external_media_player
           pipeline: announcement
           delay: 0ms
-
-  - id: activate_stop_word_once
-    mode: restart
-    then:
-      - wait_until:
-          condition:
-            media_player.is_announcing:
-              id: external_media_player
-          timeout: 5s
-      - delay: 1s
-      - if:
-          condition:
-            switch.is_off: timer_ringing
-          then:
-            - micro_wake_word.enable_model: stop
-      - wait_until:
-          not:
-            media_player.is_announcing:
-              id: external_media_player
-      - if:
-          condition:
-            switch.is_off: timer_ringing
-          then:
-            - micro_wake_word.disable_model: stop
-
-  - id: play_sound
-    parameters:
-      priority: bool
-      sound_file: string
-    then:
-      - if:
-          condition:
-            lambda: return priority;
-          then:
-            - media_player.stop:
-                id: external_media_player
-                announcement: true
-
-      - lambda: |-
-          if ((id(external_media_player).state != media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING) || priority) {
-            id(external_media_player)
-              ->make_call()
-              .set_media_url("audio-file://" + sound_file)
-              .set_announcement(true)
-              .perform();
-          }
 
 output:
   - platform: ledc

@@ -15,12 +15,10 @@
 #  vi_timers.h), touch gestures (tap while a voice phase is up -> stop),
 #  pull-up "talk" buttons (-> start_manual_va).
 #
-#  Replaced by id (each was a compile-breaker: it called voice_assistant /
-#  micro_wake_word or read id(va)): scripts start_wake_word, stop_wake_word,
-#  start_manual_va, stop_active_va, finish_va_reply, activate_stop_word_once,
-#  cancel_active_timer, play_sound (adds the own-sound flag + night quiet);
-#  switch timer_ringing. Removed: micro_wake_word, voice_assistant, select
-#  wake_word_engine_location (no meaning here).
+#  The base has no voice_assistant, micro_wake_word or wake-word engine
+#  select. This file defines the scripts start_manual_va, stop_active_va,
+#  finish_va_reply, cancel_active_timer and play_sound, and the switch
+#  timer_ringing, that the base's callers use.
 #
 #  Behaviour vs the base:
 #  - Wake word stays on during music (the base stopped it). There is no AEC
@@ -63,9 +61,6 @@ esphome:
 external_components:
   - source: github://OHF-Voice/firmware-voice-incubator@main
     components: [voice_incubator]
-
-micro_wake_word: !remove
-voice_assistant: !remove
 
 # The base compiles logging at WARN, which drops this overlay's INFO lines
 # (call start/end reasons, ignored taps). INFO keeps them visible.
@@ -153,9 +148,6 @@ speaker:
     taps: 64
     filters: 48
 
-select:
-  - id: !remove wake_word_engine_location
-
 media_player:
   # The base's group remote is no longer replaced here: its on_idle standby
   # (which needed the voice_assistant check changed) is gone; the room player
@@ -200,10 +192,8 @@ media_player:
       - script.execute: vi_duck_music
 
 switch:
-  # The base's timer_ringing switch, driven by the app instead of
-  # voice_assistant: no local alarm loop (the app plays the ringing), no
-  # micro_wake_word stop model (the app's stop word is armed instead).
-  - id: !remove timer_ringing
+  # Timer ringing, driven by the app: no local alarm loop (the app plays the
+  # ringing); the app's stop word is armed instead.
   - platform: template
     id: timer_ringing
     optimistic: true
@@ -257,31 +247,6 @@ interval:
             - script.execute: standby_screen_activity
 
 script:
-  - id: !remove start_wake_word
-  - id: !remove stop_wake_word
-  - id: !remove start_manual_va
-  - id: !remove stop_active_va
-  - id: !remove finish_va_reply
-  - id: !remove activate_stop_word_once
-  - id: !remove cancel_active_timer
-  - id: !remove play_sound
-
-  # Called by the base's mute switch and media player handlers. The app's
-  # wake word runs whenever the mic is unmuted (the mute switch mutes
-  # box_mic, which stops it), so there is nothing to start or stop here.
-  - id: start_wake_word
-    then:
-      - logger.log:
-          level: DEBUG
-          tag: vi
-          format: "wake word: always on under Voice Incubator (mute switch stops it)"
-  - id: stop_wake_word
-    then:
-      - logger.log:
-          level: DEBUG
-          tag: vi
-          format: "wake word: not stopped for media under Voice Incubator"
-
   # Pull-up talk buttons (image set 1 or 2). As the base: pause music and
   # resume after, show the avatar; then open a call with the app.
   - id: start_manual_va
@@ -388,13 +353,6 @@ script:
                       then:
                         - lambda: id(manual_va_resume_media) = false;
                         - media_player.toggle: sendspin_group_media_player
-
-  # Base helper for the micro_wake_word stop model; the app's stop word is
-  # armed by vi_listen_for_stop instead. Kept as a no-op in case anything
-  # still calls it.
-  - id: activate_stop_word_once
-    then:
-      - script.execute: vi_listen_for_stop
 
   # Cancel button on the timer screen: the app's timers are in HA's
   # voice_timer_list for this area; the HA script cancels the soonest.
