@@ -26,13 +26,6 @@ substitutions:
   # User settings
 
   wakeup_sound: "popup" # (options are: popup, wake_word_triggered)
-  imagemodel1: "Gwen_Black" # options are: below
-  imagemodel2: "Alfred" # options are below
-
-  ## available models:
-  # AlbertQuackmore, Alita, Alfred, Astrobot, Buzz, Casita, Cybergirl, Dory, EVE, Eyes, Eyes2, GLaDOS, Girl1, Guy1, Guy2, Gwen, Gwen_Black, 
-  # HA-character, ha-girl, Hacker, Harley, Jarvis, Luffy, Mario, Max, Prime, Robochibi, Robocop, Robot, Robotgirl, Salem, Sarah, Shaun
-
   # Home Assistant weather entity.
   ha_weather_entity: weather.forecast_home
 
@@ -355,10 +348,6 @@ globals:
     type: int
     restore_value: no
     initial_value: "${va_phase_idle}"
-  - id: active_image_set
-    type: int
-    restore_value: no
-    initial_value: "1"
   - id: manual_va_slide_up
     type: bool
     restore_value: no
@@ -550,70 +539,15 @@ globals:
     initial_value: "0"
 
 image:
-### model 1
+  # Album-art fallback: a white music note (GRAYSCALE from an icon is its
+  # alpha, so no recolour is needed; the same widgets show real album art).
   - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel1}/360x360/playing.png
+    file: mdi:music
     id: fallback_playing_image
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
+    resize: 160x160
+    type: GRAYSCALE
     dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel1}/360x360/idle.png
-    id: va_waiting_image1
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel1}/360x360/listening.png
-    id: va_listening_image1
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel1}/360x360/thinking.png
-    id: va_thinking_image1
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel1}/360x360/replying.png
-    id: va_replying_image1
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-### model 2
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel2}/360x360/idle.png
-    id: va_waiting_image2
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel2}/360x360/listening.png
-    id: va_listening_image2
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel2}/360x360/thinking.png
-    id: va_thinking_image2
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
-
-  - platform: file
-    file: https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/${imagemodel2}/360x360/replying.png
-    id: va_replying_image2
-    resize: ${imagewidth}x${imageheight}
-    type: RGB565
-    dither: NONE
+    transparency: alpha_channel
 
 ### wallpaper
 
@@ -1505,24 +1439,6 @@ select:
                   return "https://raw.githubusercontent.com/RealDeco/xiaozhi-esphome/main/images/Other/360x360/" + x + ".png";
 
 text:
-  - platform: template
-    id: wake_word_1_label
-    name: Wake word 1 label
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_value: "Okay Nabu"
-    mode: text
-
-  - platform: template
-    id: wake_word_2_label
-    name: Wake word 2 label
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_value: "Hey Jarvis"
-    mode: text
-
   - platform: template
     id: playlist_media_player_entity
     name: Playlist media player entity
@@ -2812,9 +2728,7 @@ script:
             lambda: return phase == ${va_phase_waiting_for_command};
           then:
             - lambda: |-
-                lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_waiting_image2) : id(va_waiting_image1));
                 lv_obj_set_hidden(id(va_status_block), true);
-                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - if:
                 condition:
                   lambda: return id(manual_va_slide_up);
@@ -2831,27 +2745,21 @@ script:
             lambda: return phase == ${va_phase_listening};
           then:
             - lambda: |-
-                lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_listening_image2) : id(va_listening_image1));
                 lv_obj_set_hidden(id(va_status_block), true);
-                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - lvgl.page.show: va_page
       - if:
           condition:
             lambda: return phase == ${va_phase_thinking};
           then:
             - lambda: |-
-                lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_thinking_image2) : id(va_thinking_image1));
                 lv_obj_set_hidden(id(va_status_block), true);
-                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - lvgl.page.show: va_page
       - if:
           condition:
             lambda: return phase == ${va_phase_replying};
           then:
             - lambda: |-
-                lv_img_set_src(id(va_phase_image_widget), id(active_image_set) == 2 ? id(va_replying_image2) : id(va_replying_image1));
                 lv_obj_set_hidden(id(va_status_block), true);
-                lv_obj_set_hidden(id(va_phase_image_widget), false);
             - lvgl.page.show: va_page
       - if:
           condition:
@@ -2861,7 +2769,6 @@ script:
                 lv_label_set_text(id(va_status_title), "Error");
                 lv_obj_set_hidden(id(va_status_subtitle), false);
                 lv_label_set_text(id(va_status_subtitle), "Something went wrong");
-                lv_obj_set_hidden(id(va_phase_image_widget), true);
                 lv_obj_set_hidden(id(va_status_block), false);
             - lvgl.page.show: va_page
       - if:
@@ -2871,7 +2778,6 @@ script:
             - lambda: |-
                 lv_label_set_text(id(va_status_title), "Timer finished");
                 lv_obj_set_hidden(id(va_status_subtitle), true);
-                lv_obj_set_hidden(id(va_phase_image_widget), true);
                 lv_obj_set_hidden(id(va_status_block), false);
             - lvgl.page.show: va_page
       - if:
@@ -4839,18 +4745,6 @@ lvgl:
     - id: va_page
       bg_color: 0x000000
       widgets:
-        - image:
-            id: va_phase_image_widget
-            align: TOP_MID
-            x: 0
-            y: 0
-            src: va_waiting_image1
-            width: ${imagewidth}
-            height: ${imageheight}
-            antialias: false
-            clickable: false
-
-
         # Voice and status screens as ring screens (design language): the shared ring,
         # a 52 px icon at y -92, the word in the centre (vi_phase_label for
         # Listening / Thinking / Responding, va_status_title for Error and
@@ -7452,9 +7346,7 @@ lvgl:
                       - lambda: 'return !id(touch_swipe_detected);'
                       - switch.is_off: mute
                   then:
-                    - script.execute:
-                        id: start_manual_va
-                        image_set: 1
+                    - script.execute: start_manual_va
             widgets:
               - label:
                   id: pullup_talk_icon

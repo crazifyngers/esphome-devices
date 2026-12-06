@@ -251,8 +251,6 @@ script:
   # resume after, show the avatar; then open a call with the app.
   - id: start_manual_va
     mode: restart
-    parameters:
-      image_set: int
     then:
       - if:
           condition:
@@ -262,7 +260,6 @@ script:
                 id(vi_voice_since_ms) = millis();
                 id(manual_va_active) = true;
                 id(manual_va_resume_media) = id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_PLAYING;
-                id(active_image_set) = image_set;
             - if:
                 condition:
                   media_player.is_playing: external_media_player
@@ -492,28 +489,6 @@ script:
           const bool silent = id(external_media_player).is_muted() || volume < 0.001f;
           id(call_speaker).set_volume(silent ? 0.0f : remap<float, float>(volume, 0.0f, 1.0f, 0.4f, 0.85f));
 
-  # The wake word the app reports -> the base's avatar set (labels in the
-  # "Wake word 1/2 label" texts), compared without case, spaces or "_".
-  - id: vi_pick_image_set
-    parameters:
-      wake_word: string
-    then:
-      - lambda: |-
-          auto norm = [](std::string s) {
-            std::string out;
-            for (char c : s) {
-              if (c == ' ' || c == '_' || c == '-') continue;
-              out += (c >= 'A' && c <= 'Z') ? (char) (c - 'A' + 'a') : c;
-            }
-            return out;
-          };
-          const std::string w = norm(wake_word);
-          if (!w.empty() && w == norm(id(wake_word_2_label).state)) {
-            id(active_image_set) = 2;
-          } else {
-            id(active_image_set) = 1;
-          }
-
 voice_incubator:
   id: vc
   model: ${vi_model}
@@ -576,9 +551,6 @@ voice_incubator:
               condition:
                 lambda: 'return wake_word != "manual" && wake_word != "follow_up";'
               then:
-                - script.execute:
-                    id: vi_pick_image_set
-                    wake_word: !lambda return wake_word;
                 - if:
                     condition:
                       and:

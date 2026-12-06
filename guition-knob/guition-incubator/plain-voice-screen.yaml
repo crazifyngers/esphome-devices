@@ -3,10 +3,7 @@
 #  listening, thinking, responding).
 #  Package applied after the base and incubator.yaml.
 #
-#  - Every character picture (RealDeco's xiaozhi images, Gwen_Black/Alfred)
-#    is replaced by a blank 8x8 image under the same id, so the base's code
-#    (set_va_phase, album-art fallback, pull-up) still compiles and nothing
-#    is downloaded or shown.
+#  - The base has no character pictures.
 #  - va_page gets one text label; an interval reads id(va_phase) and sets it:
 #    waiting/listening -> "Listening", thinking -> "Thinking",
 #    replying -> "Responding". The ring, mic icon and "Say a command"
@@ -14,7 +11,7 @@
 #    base's (set_va_phase; design language).
 #  - Assistant page: redesigned in the base; its old avatar
 #    talk buttons and their pictures are gone.
-#  - Songs with no artwork show a white music note instead of a character.
+#  - Songs with no artwork show a white music note (base: fallback_playing_image).
 #  - No AI wallpapers (design rule: no AI-generated pictures):
 #    the "Standby clock background" switch is forced off and hidden, its
 #    picture select hidden, so the 16 xiaozhi "Other" wallpapers are never
@@ -30,49 +27,6 @@
 #  Undo: remove this file from packages: in the device file and
 #  reinstall.
 # ============================================================================
-
-image:
-  # Album-art fallback (base: character "playing" picture) -> a plain music
-  # note. GRAYSCALE from an icon is its alpha, so a white note on black,
-  # with no recolour needed (the same widgets show real album art).
-  - id: !extend fallback_playing_image
-    file: mdi:music
-    resize: 160x160
-    type: GRAYSCALE
-    transparency: alpha_channel
-  # Voice-phase pictures, both character sets.
-  - id: !extend va_waiting_image1
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_listening_image1
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_thinking_image1
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_replying_image1
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_waiting_image2
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_listening_image2
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_thinking_image2
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
-  - id: !extend va_replying_image2
-    file: mdi:checkbox-blank-outline
-    resize: 8x8
-    type: BINARY
 
 switch:
   - id: !extend standby_background_enabled
@@ -135,11 +89,6 @@ interval:
           condition:
             lambda: return !id(vi_pullup_done);
           then:
-            # Belt and braces: the base only toggles this widget's hidden
-            # flag and source, so a transparent widget never shows anything.
-            - lvgl.widget.update:
-                id: va_phase_image_widget
-                opa: TRANSP
             # No wallpaper anywhere (see header).
             - lvgl.widget.update:
                 id: standby_background_widget
