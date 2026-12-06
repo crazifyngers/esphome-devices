@@ -336,10 +336,6 @@ globals:
     type: int
     restore_value: no
     initial_value: "0"
-  - id: timer_total_seconds
-    type: int
-    restore_value: no
-    initial_value: "0"
   - id: weather_available
     type: bool
     restore_value: no
@@ -2169,13 +2165,9 @@ font:
     glyphs:
       - "\U000F040A"
       - "\U000F03E4"
-      - "\U000F03E3"
-      - "\U000F040E"
       - "\U000F04AD"
       - "\U000F04AE"
       - "\U000F057E"
-      - "\U000F075D"
-      - "\U000F075E"
       - "\U000F075F"
       - "\U000F0456"
       - "\U000F0457"
@@ -4012,7 +4004,6 @@ script:
           }
           id(timer_is_active) = found;
           id(timer_seconds_left) = found ? left : 0;
-          id(timer_total_seconds) = found && total > 0 ? total : 0;
           id(timer_seconds_remaining).publish_state(id(timer_seconds_left));
 
           if (!found || total <= 0) {

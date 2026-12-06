@@ -63,8 +63,6 @@ struct TimerSource {
     return std::max(0, (int) std::ceil(left));
   }
 
-  bool active() const { return this->seconds_left() > 0; }
-
   std::vector<Timer> get_timers() const {
     std::vector<Timer> timers;
     const int left = this->seconds_left();

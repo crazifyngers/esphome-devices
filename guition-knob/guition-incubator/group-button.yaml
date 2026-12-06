@@ -23,11 +23,15 @@
 #  Undo: git revert the commit on branch nav-carousel.
 # ============================================================================
 
+# The base never shows its own GROUP button (controls_group_button) again once
+# hidden. Same priority as the base's on_boot (steps are appended after it).
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - lvgl.widget.hide: controls_group_button
+
 globals:
-  - id: vi_group_btn_done
-    type: bool
-    restore_value: no
-    initial_value: "false"
   # GROUP picker shown (the base touch handler and page changes read it).
   - id: group_picker_open
     type: bool
@@ -661,13 +665,3 @@ lvgl:
                   text: "Group"
                   text_color: 0xFFFFFF
                   text_font: font_ui_label
-
-interval:
-  - interval: 100ms
-    then:
-      - if:
-          condition:
-            lambda: return !id(vi_group_btn_done);
-          then:
-            - lvgl.widget.hide: controls_group_button
-            - lambda: id(vi_group_btn_done) = true;
