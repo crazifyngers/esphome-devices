@@ -17,7 +17,7 @@ It is a Home Assistant voice satellite and room controller:
 
 1. Copy [`device-template.yaml`](device-template.yaml) into your ESPHome Builder config folder as `<your-device-name>.yaml`.
 2. Fill in the `REQUIRED` block (name, your Music Assistant player and speaker, the two Home Assistant sensors, your Home Assistant address, satellite name). Set the `RECOMMENDED` lights, scenes, weather entity and timer area. The `OPTIONAL` settings are commented out with their defaults.
-3. Add the secrets the template names to the Builder's `secrets.yaml`: `knob_api_key` (`openssl rand -base64 32`), `knob_ota_password`, `wifi_ssid`, `wifi_password`.
+3. Add the secrets the template names to the Builder's `secrets.yaml`: `knob_api_key` (`openssl rand -base64 32`), `wifi_ssid`, `wifi_password`. OTA updates reuse `knob_api_key`.
 4. In Home Assistant, create what the firmware calls: the two template sensors (`room_track_entity`, `group_options_entity`) and the scripts `knob_group_join`, `knob_group_leave`, `knob_group_volume`, `voice_timers_in_area` and `voice_timer_cancel_soonest`, plus the Voice Incubator app for voice. The comment block at the end of the template says what each must do.
 5. Press Install.
 

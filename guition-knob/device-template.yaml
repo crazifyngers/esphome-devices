@@ -3,8 +3,8 @@
 # ============================================================
 # Copy this file into your ESPHome Builder config folder as
 # <your-device-name>.yaml, fill in the REQUIRED block, add the secrets
-# to your secrets.yaml (knob_api_key, knob_ota_password, wifi_ssid,
-# wifi_password), then press Install.
+# to your secrets.yaml (knob_api_key, wifi_ssid, wifi_password),
+# then press Install.
 #
 # Generate the API key with:  openssl rand -base64 32
 # The REQUIRED block must be filled in. RECOMMENDED values have defaults
@@ -53,6 +53,7 @@ substitutions:
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  name_add_mac_suffix: false   # fixed name so the Builder can install over Wi-Fi
 
 api:
   encryption:
@@ -60,7 +61,7 @@ api:
 
 ota:
   - platform: esphome
-    password: !secret knob_ota_password
+    encryption:            # OTA uses the same key as the API above
 
 wifi:
   ssid: !secret wifi_ssid
