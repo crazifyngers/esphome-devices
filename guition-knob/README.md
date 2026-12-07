@@ -13,6 +13,16 @@ It is a Home Assistant voice satellite and room controller:
 - Diagnostic sensors (Wi-Fi signal, BSSID, uptime, loop time).
 - The fallback AP and captive portal of the base are removed.
 
+## Set up your own knob
+
+1. Copy [`device-template.yaml`](device-template.yaml) into your ESPHome Builder config folder as `<your-device-name>.yaml`.
+2. Fill in the `REQUIRED` block (name, your Music Assistant player and speaker, the two Home Assistant sensors, your Home Assistant address, satellite name). Set the `RECOMMENDED` lights, scenes, weather entity and timer area. The `OPTIONAL` settings are commented out with their defaults.
+3. Add the secrets the template names to the Builder's `secrets.yaml`: `knob_api_key` (`openssl rand -base64 32`), `knob_ota_password`, `wifi_ssid`, `wifi_password`.
+4. In Home Assistant, create what the firmware calls: the two template sensors (`room_track_entity`, `group_options_entity`) and the scripts `knob_group_join`, `knob_group_leave`, `knob_group_volume`, `voice_timers_in_area` and `voice_timer_cancel_soonest`, plus the Voice Incubator app for voice. The comment block at the end of the template says what each must do.
+5. Press Install.
+
+The template is the source of truth for every substitution and its default. Playlist slots show the URIs set in the device's "Playlist N URI" entities in Home Assistant.
+
 ## Navigation
 
 [![Guition knob navigation: every screen, swipe, tap, knob action and automatic change](docs/navigation.png)](docs/navigation.png)
@@ -31,28 +41,6 @@ Started from [RealDeco/sendspin-guition](https://github.com/RealDeco/sendspin-gu
 | `ui/` | C++ helpers included by the firmware (theme colours, album-art fit, scrolling text, Now Playing) |
 
 All includes and file paths are relative to the YAML file that uses them, so the package works when downloaded as a remote package.
-
-## Substitutions (set in the device file)
-
-| Substitution | Default | Example |
-|---|---|---|
-| `music_player_entity` | `""` (no seeking) | `media_player.example` |
-| `speaker_entity` | `""` | `media_player.example_speaker` |
-| `room_track_entity` | `sensor.unused` | `sensor.example_track` |
-| `group_options_entity` | `sensor.unused` | `sensor.example_group_options` |
-| `pulldown1_entity` ... `pulldown8_entity` | `light.unused` (slot hidden) | `light.example` |
-| `scene1_entity` ... `scene4_entity` | `scene.unused` (slot hidden) | `scene.example` |
-| `ha_weather_entity` | `weather.forecast_home` | `weather.example` |
-| `ha_base_url` | `https://homeassistant.local:8123` | `https://homeassistant.local:8123` |
-| `satellite` | `""` | `my_knob` (name used in the voice events Home Assistant reads) |
-| `vi_timer_area` | `""` | a Home Assistant area id |
-| `vi_model` | `guition-jc3636k718c` | model name the knob reports to the Voice Incubator app (`voice_incubator: model:`) |
-| `vi_stt_gain` | `"2"` | gain on the microphone stream the app transcribes (fixed at build time) |
-| `vi_wake_gain` | `"1"` | gain on the microphone stream the app's wake word hears (fixed at build time) |
-| `controls_timeout_ms` | `3000` | Controls returns to Now Playing this long after the last touch while music plays |
-| `name`, `friendly_name` | | set in the device file |
-
-Playlist slots show the URIs set in the device's "Playlist N URI" entities in Home Assistant.
 
 ## Attribution
 

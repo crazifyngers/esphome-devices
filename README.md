@@ -8,43 +8,9 @@ ESPHome firmware packages for home devices. Each folder is one device type; a de
 
 ## Example device file
 
-Saved in the ESPHome Builder config folder (e.g. `my-knob.yaml`). All values are placeholders.
+The ready-to-copy example is [`guition-knob/device-template.yaml`](guition-knob/device-template.yaml). Save it in the ESPHome Builder config folder as `<your-device-name>.yaml` and fill in its REQUIRED block; the setup steps are in [`guition-knob/README.md`](guition-knob/README.md#set-up-your-own-knob). All values in it are placeholders.
 
-```yaml
-substitutions:
-  name: my-knob
-  friendly_name: My Knob
-  music_player_entity: media_player.example
-  pulldown1_entity: light.example
-  ha_base_url: https://homeassistant.local:8123
-
-esphome:
-  name: ${name}
-  friendly_name: ${friendly_name}
-  name_add_mac_suffix: false
-
-api:
-  encryption:
-    key: !secret my_knob_encryption_key
-
-ota:
-  - platform: esphome
-
-wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-
-packages:
-  knob:
-    url: https://git.example.com/<owner>/esphome-devices
-    ref: main
-    username: <git user>
-    password: !secret git_token
-    files: [guition-knob/guition-knob.yaml]
-    refresh: 0s
-```
-
-`refresh: 0s` makes the Builder re-fetch the repository on every build.
+Its `packages:` block pulls this repository as a remote package. A private Git server also needs `username:` and `password: !secret git_token`. `refresh: 1d` makes the Builder re-fetch the repository once a day; use `refresh: 0s` to fetch on every build.
 
 ## Updating and rolling back
 

@@ -1,0 +1,115 @@
+# ============================================================
+# Guition knob: device template
+# ============================================================
+# Copy this file into your ESPHome Builder config folder as
+# <your-device-name>.yaml, fill in the REQUIRED block, add the secrets
+# to your secrets.yaml (knob_api_key, knob_ota_password, wifi_ssid,
+# wifi_password), then press Install.
+#
+# Generate the API key with:  openssl rand -base64 32
+# The REQUIRED block must be filled in. RECOMMENDED values have defaults
+# but nearly everyone changes them. OPTIONAL values are commented out and
+# show the default; uncomment one only to change it.
+# ============================================================
+
+substitutions:
+  # ---------- REQUIRED: the knob does not work right without these ----------
+  name: my-knob                                  # device hostname: lower case, digits, hyphens
+  friendly_name: My Knob                         # name shown in Home Assistant
+  music_player_entity: media_player.CHANGE_ME    # Music Assistant player of the room: Now Playing, controls, seeking, playlists
+  speaker_entity: media_player.CHANGE_ME_SPEAKER # the room speaker's own player: the "Speaker" volume target
+  room_track_entity: sensor.CHANGE_ME_TRACK      # HA template sensor: the room player's track id, "none" when no track (see below)
+  group_options_entity: sensor.CHANGE_ME_GROUPS  # HA template sensor listing the groups the GROUP picker offers (see below)
+  ha_base_url: https://homeassistant.local:8123  # your Home Assistant address, for album art; must be a valid URL
+  satellite: my_knob                             # name in the voice events Home Assistant reads (esphome.assist_started / _audio_done)
+
+  # ---------- RECOMMENDED: have defaults, but you almost certainly want to set them ----------
+  ha_weather_entity: weather.forecast_home       # weather entity for the clock page
+  vi_timer_area: ""                              # Home Assistant area id whose voice timers this knob shows and cancels
+  # Lights on the Lights page (a slot left at light.unused is hidden). Up to 8.
+  # Tile names come from the "Pulldown button N label" entities the knob creates in HA.
+  pulldown1_entity: light.CHANGE_ME
+  pulldown2_entity: light.unused
+  pulldown3_entity: light.unused
+  pulldown4_entity: light.unused
+  pulldown5_entity: light.unused
+  pulldown6_entity: light.unused
+  pulldown7_entity: light.unused
+  pulldown8_entity: light.unused
+  # Scenes on the Lights page (a slot left at scene.unused is hidden). Up to 4.
+  scene1_entity: scene.CHANGE_ME
+  scene2_entity: scene.unused
+  scene3_entity: scene.unused
+  scene4_entity: scene.unused
+
+  # ---------- OPTIONAL: tuning and appearance. Uncomment to change; defaults shown ----------
+  # controls_timeout_ms: "3000"        # Controls returns to Now Playing this long after the last touch while music plays
+  # wakeup_sound: "popup"              # sound on wake: popup or wake_word_triggered
+  # album_fade_time: "1500ms"          # cross-fade time when the album art changes
+  # vi_model: guition-jc3636k718c      # model name the knob reports to the Voice Incubator app
+  # vi_stt_gain: "2"                   # gain on the microphone stream the app transcribes (fixed at build time)
+  # vi_wake_gain: "1"                  # gain on the microphone stream the app's wake word hears (fixed at build time)
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+api:
+  encryption:
+    key: !secret knob_api_key
+
+ota:
+  - platform: esphome
+    password: !secret knob_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+packages:
+  knob:
+    url: https://github.com/crazifyngers/esphome-devices
+    ref: main                  # tracks the branch, no pinning: every Install builds the current main
+    files: [guition-knob/guition-knob.yaml]
+    refresh: 1d                # how often the Builder re-fetches the repository
+    # A private Git server also needs:
+    #   username: <git user>
+    #   password: !secret git_token
+
+# ============================================================
+# Home Assistant side: create these before you rely on the knob
+# (names are exactly what the firmware calls; check the code if in doubt)
+# ============================================================
+# Sensors (template sensors; entity ids go in the substitutions above):
+#   room_track_entity     State = an id for the room player's current track
+#                         (e.g. the media title plus artist), or "none" when
+#                         nothing is loaded. Home Assistant sends nothing when
+#                         a media attribute goes away, so this is what clears
+#                         the title, artist, album and art.
+#   group_options_entity  State = "none", or entries "<room>|<N>|<C>" joined
+#                         by ";". <room> = name of a room that is playing,
+#                         <N> = number of other speakers in its group,
+#                         <C> = 1 if this knob's room is in that group, else 0.
+#                         Feeds the GROUP picker.
+# Scripts (called by the knob; "room_player" is music_player_entity):
+#   script.knob_group_join          fields room_player, leader_name: put the
+#                                   room_player in the group led by leader_name.
+#   script.knob_group_leave         field room_player: take it out of its group.
+#   script.knob_group_volume        fields room_player, level (0.00 to 1.00 as
+#                                   text): set the volume of the whole group
+#                                   (used when the knob's volume target is Group).
+#   script.voice_timers_in_area     field area_id; must return a response
+#                                   {"timers": [{"id", "name", "total"}, ...]}
+#                                   (running timers in this area, soonest first; "total" is the timer's full length).
+#   script.voice_timer_cancel_soonest  fields area_id, timer_id: cancel that
+#                                   timer; an empty timer_id means the soonest.
+# Voice:
+#   The Voice Incubator app (OHF-Voice/firmware-voice-incubator) in Home
+#   Assistant finds the knob over mDNS and does wake word, speech and timers.
+#   The knob fires the events esphome.assist_started and
+#   esphome.assist_audio_done (data: satellite = the value above). An
+#   automation on them can pause the room's music during a voice call and
+#   resume it afterwards.
+# Entities the knob itself creates in Home Assistant:
+#   "Playlist N URI" (set the playlist each Playlists slot plays) and
+#   "Pulldown button N label" (the names of the Lights page tiles).
