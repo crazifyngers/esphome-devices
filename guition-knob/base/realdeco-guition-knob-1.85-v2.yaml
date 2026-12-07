@@ -3173,10 +3173,15 @@ script:
             lv_obj_set_style_bg_color(btn, lv_color_hex(on ? theme::LIGHTS : theme::SURFACE), 0);
             // Pressed: the on row darkens its amber, the off row takes the
             // pressed fill (design language).
-            lv_obj_set_style_bg_color(btn, on ? lv_color_darken(lv_color_hex(theme::LIGHTS), LV_OPA_20)
-                                              : lv_color_hex(theme::PRESSED), LV_STATE_PRESSED);
-            lv_obj_set_style_border_width(btn, on ? 0 : 2, 0);
-            lv_obj_set_style_border_color(btn, lv_color_hex(theme::BORDER), 0);
+            lv_color_t pressed = on ? lv_color_darken(lv_color_hex(theme::LIGHTS), LV_OPA_20)
+                                    : lv_color_hex(theme::PRESSED);
+            lv_obj_set_style_bg_color(btn, pressed, LV_STATE_PRESSED);
+            // The 2 px border is always there so icon, name and value sit at
+            // the same offsets in both states; an on row's border is its own
+            // amber, so it reads as borderless.
+            lv_obj_set_style_border_width(btn, 2, 0);
+            lv_obj_set_style_border_color(btn, lv_color_hex(on ? theme::LIGHTS : theme::BORDER), 0);
+            lv_obj_set_style_border_color(btn, pressed, LV_STATE_PRESSED);
             lv_label_set_text(icon, on ? "\xF3\xB0\x8C\xB5" : "\xF3\xB0\x8C\xB6");
             lv_obj_set_style_text_color(icon, lv_color_hex(on ? theme::INK : theme::TEXT2), 0);
             lv_obj_set_style_text_color(name, lv_color_hex(on ? theme::INK : theme::TEXT), 0);
@@ -3235,11 +3240,11 @@ script:
           if (ns == 0) {
             lv_obj_set_hidden(sec, true);
           } else {
-            // Label 42 px below the last light row, scenes 38 px below it.
-            const int ly = (last < -34) ? -34 : last + 42;
+            // Label 36 px below the last light row, scenes 34 px below it.
+            const int ly = (last < -34) ? -34 : last + 36;
             lv_obj_set_hidden(sec, false);
             lv_obj_align(sec, LV_ALIGN_CENTER, 0, ly);
-            y = ly + 38;
+            y = ly + 34;
           }
           for (int k = 0; k < 4; k++) {
             if (std::string(scenes[k]) == "scene.unused") {
@@ -6190,15 +6195,15 @@ lvgl:
                     - label:
                         id: pulldown1_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown1_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 1"
                         text_color: 0xFFFFFF
@@ -6206,7 +6211,7 @@ lvgl:
                     - label:
                         id: pulldown1_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6249,15 +6254,15 @@ lvgl:
                     - label:
                         id: pulldown2_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown2_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 2"
                         text_color: 0xFFFFFF
@@ -6265,7 +6270,7 @@ lvgl:
                     - label:
                         id: pulldown2_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6308,15 +6313,15 @@ lvgl:
                     - label:
                         id: pulldown3_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown3_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 3"
                         text_color: 0xFFFFFF
@@ -6324,7 +6329,7 @@ lvgl:
                     - label:
                         id: pulldown3_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6367,15 +6372,15 @@ lvgl:
                     - label:
                         id: pulldown4_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown4_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 4"
                         text_color: 0xFFFFFF
@@ -6383,7 +6388,7 @@ lvgl:
                     - label:
                         id: pulldown4_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6426,15 +6431,15 @@ lvgl:
                     - label:
                         id: pulldown5_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown5_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 5"
                         text_color: 0xFFFFFF
@@ -6442,7 +6447,7 @@ lvgl:
                     - label:
                         id: pulldown5_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6485,15 +6490,15 @@ lvgl:
                     - label:
                         id: pulldown6_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown6_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 6"
                         text_color: 0xFFFFFF
@@ -6501,7 +6506,7 @@ lvgl:
                     - label:
                         id: pulldown6_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6544,15 +6549,15 @@ lvgl:
                     - label:
                         id: pulldown7_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown7_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 7"
                         text_color: 0xFFFFFF
@@ -6560,7 +6565,7 @@ lvgl:
                     - label:
                         id: pulldown7_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6603,15 +6608,15 @@ lvgl:
                     - label:
                         id: pulldown8_icon
                         align: LEFT_MID
-                        x: 14
+                        x: 12
                         text: "\U000F0336"
                         text_color: 0x9AA4B2
                         text_font: font_mdi_tile
                     - label:
                         id: pulldown8_button_label
                         align: LEFT_MID
-                        x: 53
-                        width: 112
+                        x: 48
+                        width: 124
                         long_mode: DOT
                         text: "Light 8"
                         text_color: 0xFFFFFF
@@ -6619,7 +6624,7 @@ lvgl:
                     - label:
                         id: pulldown8_pct
                         align: RIGHT_MID
-                        x: -21
+                        x: -18
                         text: "Off"
                         text_color: 0x9AA4B2
                         text_font: font_ui_pct
@@ -6660,7 +6665,7 @@ lvgl:
                     - label:
                         id: scene1_button_label
                         align: CENTER
-                        width: 200
+                        width: 206
                         long_mode: DOT
                         text: "Bright Day"
                         text_color: 0xFFFFFF
@@ -6696,7 +6701,7 @@ lvgl:
                     - label:
                         id: scene2_button_label
                         align: CENTER
-                        width: 200
+                        width: 206
                         long_mode: DOT
                         text: "Normal Day"
                         text_color: 0xFFFFFF
@@ -6732,7 +6737,7 @@ lvgl:
                     - label:
                         id: scene3_button_label
                         align: CENTER
-                        width: 200
+                        width: 206
                         long_mode: DOT
                         text: "Red Night"
                         text_color: 0xFFFFFF
@@ -6768,7 +6773,7 @@ lvgl:
                     - label:
                         id: scene4_button_label
                         align: CENTER
-                        width: 200
+                        width: 206
                         long_mode: DOT
                         text: "Off"
                         text_color: 0xFFFFFF
