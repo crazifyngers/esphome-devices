@@ -25,9 +25,9 @@ The template is the source of truth for every substitution and its default. Play
 
 ## Navigation
 
-[![Guition knob navigation: every screen, swipe, tap, knob action and automatic change](docs/navigation.png)](docs/navigation.png)
+[![Guition knob navigation: the main screens and gestures](docs/navigation.png)](docs/navigation.png)
 
-Every screen at its real 360x360 size, drawn from the firmware code. Click for full size. Artwork credits and licences: [docs/ARTWORK-CREDITS.md](docs/ARTWORK-CREDITS.md) (the picture contains CC BY-SA artwork and is shared under CC BY-SA 4.0).
+The main screens and gestures. For every screen, tap and automatic change, see the [detailed overview](docs/navigation-detailed.png). Artwork credits and licences: [docs/ARTWORK-CREDITS.md](docs/ARTWORK-CREDITS.md) (the picture contains CC BY-SA artwork and is shared under CC BY-SA 4.0).
 
 Started from [RealDeco/sendspin-guition](https://github.com/RealDeco/sendspin-guition) (MIT, see `LICENSE.realdeco` and `base/README.md`); it is now its own firmware and does not follow upstream.
 

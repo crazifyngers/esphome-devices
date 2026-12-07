@@ -1,6 +1,6 @@
 # Artwork and font credits for the navigation overview images
 
-The image `navigation.png` shows screens of the Guition knob firmware rendered with the album covers below as sample content. All covers are from Wikimedia Commons, centre-cropped and resized to 360×360 px (the artist photo was not used in the final image). The Commons licence for each file is the uploader's licence on the file page.
+These credits cover both `navigation.png` and `navigation-detailed.png`. The images show screens of the Guition knob firmware rendered with the album covers below as sample content. All covers are from Wikimedia Commons, centre-cropped and resized to 360×360 px (the artist photo was not used in the final image). The Commons licence for each file is the uploader's licence on the file page.
 
 **Because the images incorporate CC BY-SA material, the overview image is shared under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0). CC BY-SA 3.0 works may be adapted into a CC BY-SA 4.0 compatible work; the original licence terms and attribution below stay with each cover.**
 
